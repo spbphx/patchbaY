@@ -1,0 +1,1285 @@
+/*ROOMS*/
+const SC=[[0,2,3,5,7,8,10],[0,2,4,5,7,9,11],[0,2,3,5,7,9,10],[0,1,3,5,7,8,10],[0,3,5,7,10]];
+const INST='Osc Pad FM Wavetable Noise Sampler Drum Drone Papa'.split(' ');
+const AU=INST.concat('Polivoks Filter ZDF SEM Dist Saturator EQ Echo Chorus Flanger Phaser Delay Reverb Utility Pan Mixer TimeWarp PitchShift Compressor TransientShaper Shimmer BeatRepeat'.split(' ')),R=Math.round,EX=Math.exp,SIN=Math.sin,MIN=Math.min,MAX=Math.max;
+const ECHO_DIV=[.25,.5,1,1.5,2,3,4,6,8,12,16];
+const readDelay=(d,i,n,k)=>{let q=i-k;if(q<0)q+=n;let a=q|0;const f=q-a;if(a>=n)a-=n;const b=a+1<n?a+1:0;return d[a]+(d[b]-d[a])*f};
+// Four-point B-spline polyBLEP reduces aliasing on saw and square edges.
+const bl=y=>{if(y<-1){const a=y+2;return a*a*a*a/12}const u=y+1;return(1+u*(4+u*(6+u*(4-3*u))))/12};
+const blep=(t,d)=>t<2*d?-bl(-t/d):t>1-2*d?bl((t-1)/d):0;
+const hz=(m,e)=>440*2**((m-69)/12)*(1-e.rail+e.circuit*(m-60)*.000014),rnd=()=>Math.random()*2-1,hash=n=>{const x=SIN(n*91.7+1)*43758.5;return x-Math.floor(x)},euc=(k,h,n)=>(k*h)%n<h;
+const C4=[60];
+// MidiChopper rhythms in selector order.
+const PAT=['x','.x','x..x..x.','x.xx','x..x..x...x.x...'];
+// Preserve large steps and interpolate small changes.
+const curveAt=(c,j,f)=>{const a=c[j],b=j<31?c[j+1]:2*a-c[30];return Math.abs(b-a)>.15?a:a+(b-a)*f};
+// Points 0 and 32 share the loop boundary. Smooth transitions return zero.
+const jumpAt=(c,k)=>{const d=Math.abs(k%32?c[k]-c[k-1]:curveAt(c,31,1)-c[0]);return k%32&&d<=.15?0:d};
+// Note selection: all, lowest, highest, below split, above split.
+const sift=(d,a,f,split,add)=>{let k=0;if(f==1||f==2){let m=a[0];for(let i=1;i<a.length;i++)m=(f==1?Math.min:Math.max)(m,a[i]);d[k++]=m+add}else for(let i=0;i<a.length;i++){const v=a[i];if(!(f==3&&v>=split||f==4&&v<split))d[k++]=v+add}d.length=k;return k};
+const tx=x=>{const a=x*x;return((a+105)*a+945)/((15*a+420)*a+945)};
+const BL=64; // Control updates run every 64 internal samples (0.67 ms at 96 kHz).
+// 63-tap Kaiser-windowed half-band FIR for 96 to 48 kHz.
+const I0=x=>{let s=1,t=1;for(let k=1;k<25;k++){t*=(x/2/k)**2;s+=t}return s};
+const HB=Float64Array.from({length:16},(_,i)=>{const m=2*i+1;return SIN(Math.PI*m/2)/(Math.PI*m)*I0(8*Math.sqrt(1-(m/32)**2))});
+const HBS=.25/HB.reduce((a,b)=>a+b);HB.forEach((v,i)=>HB[i]=v*HBS);
+// Slow oscillator drift in cents (about ±3).
+const wander=(d,i)=>d[i]=d[i]*.998+rnd()*.33;
+const Z=1e-18; // Flush tiny tails before they become subnormal.
+// Padé 7/6 approximation of tanh.
+const TH=x=>{if(x>4.97)return 1;if(x<-4.97)return -1;const a=x*x;return x*(135135+a*(17325+a*(378+a)))/(135135+a*(62370+a*(3150+a*28)))};
+const ST=Float64Array.from({length:4097},(_,i)=>SIN(i/2048*Math.PI));
+const sn=c=>{const q=(c-Math.floor(c))*4096,i=q|0,j=i&4095;return ST[j]+(ST[j+1]-ST[j])*(q-i)}; // Phase in cycles.
+const put=(a,b)=>{a.length=b.length;for(let i=0;i<b.length;i++)a[i]=b[i]};
+const mute=x=>{x.L.fill(0);x.R.fill(0)};
+const stereo=N=>[new Float32Array(N),new Float32Array(N)];
+// Reuse the last equal-power gains until the mix control moves.
+function wetDry(s,p,n){
+ if(s.mix===p){s.dw=s.dd=0;return}
+ s.mix=p;s.w1=SIN(p*1.5708);s.y1=Math.cos(p*1.5708);
+ s.wet??=s.w1;s.dry??=s.y1;s.dw=(s.w1-s.wet)/n;s.dd=(s.y1-s.dry)/n
+}
+// Local 2× up/downsampling for nonlinear blocks at 192 kHz.
+class Half{
+ constructor(){this.a=new Float64Array(BL+5);this.b=new Float64Array(BL*2+10);this.o=new Float64Array(BL*2)}
+ up(x,n){const a=this.a,o=this.o;a.set(x,5);
+  for(let i=0;i<n;i++){o[2*i]=a[i+2];o[2*i+1]=(150*(a[i+2]+a[i+3])-25*(a[i+1]+a[i+4])+3*(a[i]+a[i+5]))*.00390625}
+  a.copyWithin(0,n,n+5);return o}
+ down(y,n){const b=this.b,o=this.o;b.set(o,10);
+  for(let i=0;i<n;i++){const k=2*i;y[i]=.5*b[k+5]+(150*(b[k+4]+b[k+6])-25*(b[k+2]+b[k+8])+3*(b[k]+b[k+10]))*.001953125}
+  b.copyWithin(0,2*n,2*n+10)}
+}
+// Asymmetric VCA with bass emphasis and DC rejection.
+const warm=(buf,n,w,c,a,sr)=>{const d=1+a*1.5,off=TH(.35*a),lo=900/sr,dc=50/sr;let u=w[c*2],v=w[c*2+1];
+ for(let i=0;i<n;i++){const q=(TH(buf[i]*d+.35*a)-off)/d;u+=(q-u)*lo;const o=q+u*.5*a;v+=(o-v)*dc;buf[i]=o-v}
+ w[c*2]=u+Z-Z;w[c*2+1]=v+Z-Z};
+
+// Osc and Wavetable share six note slots with seven unison voices each.
+const SLOTS=6,UNI=7;
+const phases=shift=>Float64Array.from({length:SLOTS*UNI},(_,q)=>{const v=q%UNI;return((v<3?v*.33:v*.618)+(q/UNI|0)*.217+(q?shift:0))%1});
+// Project the shared tables onto nested harmonic sets once, outside process().
+// Keep the original gain and phase so crossfading only removes partials.
+const WT_BANK=(()=>{
+ const bank=[WT],N=2048;
+ for(let h=16;h;h>>=1)bank.push(new Float32Array(WT.length));
+ for(let base=0;base<WT.length;base+=N){
+  for(let h=1;h<=16;h++){
+   let a=0,b=0;
+   for(let j=0;j<128;j++){
+    const v=WT[base+j*16]/64,i=(j*h*32)&4095;a+=v*ST[i];b+=v*ST[(i+1024)&4095]
+   }
+   for(let j=0;j<N;j++){
+    const i=(j*h*2)&4095,v=a*ST[i]+b*ST[(i+1024)&4095];
+    for(let k=1;h<=(32>>k);k++)bank[k][base+j]+=v
+   }
+  }
+ }
+ return bank
+})();
+function wtRead(t,A,B,m,h,w,z){
+ const a=t[A+h]+(t[A+w]-t[A+h])*z;
+ return a+(t[B+h]+(t[B+w]-t[B+h])*z-a)*m
+}
+// Component tolerances stay with the physical slot, including on retriggers.
+// Deterministic trim and thermal wander leave the patch RNG sequence untouched.
+const trims=id=>Array.from({length:SLOTS*UNI},(_,i)=>{
+ const k=id*257+i*6;
+ return {pitch:(hash(k)-.5)*.0042,rate:(hash(k+1)-.5)*.1,pulse:(hash(k+2)-.5)*.036,
+  bias:(hash(k+3)-.5)*.09,speed:.027+.094*hash(k+4),phase:hash(k+5)}
+});
+const drift=(t,time)=>t.pitch+.00064*sn(t.phase+time*t.speed);
+const synth=id=>({trim:trims(id),vn:new Float64Array(SLOTS).fill(60),ve:new Float64Array(SLOTS),vg:new Float64Array(SLOTS),E:new Float64Array(BL),ug:new Float64Array(UNI).fill(-1),g0:new Float64Array(UNI),o0:new Float64Array(UNI),off:new Float64Array(UNI),dr:new Float64Array(UNI),gl:-1,pg:-1,sn:60,e:0,w:new Float64Array(4)});
+// Mono follows the first note. Poly keeps each slot alive through release.
+const voices=(s,e,poly)=>{const{vn,vg,ve}=s,ns=e.ns,m=MIN(ns.length,SLOTS);vg.fill(0);if(!e.g)return;
+ let low=ns[0];for(let j=1;j<m;j++)low=MIN(low,ns[j]);s.sn=poly?low:ns[0];
+ if(!poly){vn[0]=ns[0];vg[0]=1;return}
+ let used=0;
+ for(let j=0;j<m;j++)for(let i=0;i<SLOTS;i++)if(!vg[i]&&vn[i]==ns[j]&&ve[i]>0){vg[i]=1;used|=1<<j;break}
+ for(let j=0;j<m;j++)if(!(used>>j&1)){let v=-1;for(let i=0;i<SLOTS;i++)if(!vg[i]&&(v<0||ve[i]<ve[v]))v=i;if(v>=0){vn[v]=ns[j];vg[v]=1}}};
+const silent=s=>{for(let i=0;i<SLOTS;i++)if(s.ve[i]>=1e-5)return false;return true};
+// Write the slot envelope to s.E and skip silent slots.
+const slotEnv=(s,i,ka,kr,n,vintage)=>{const t=s.vg[i],k=(t?ka:kr)*(vintage?1+vintage*s.trim[i*UNI].rate:1),E=s.E;let v=s.ve[i];if(!t&&v<1e-5){s.ve[i]=0;return false}
+ if(t&&v==1){E.fill(1);return true}
+ for(let j=0;j<n;j++){v+=(t*1.2-v)*k;if(v>1)v=1;E[j]=v}s.ve[i]=v;return true};
+// Ramp unison gain and pan from g0/o0 to ug/off.
+const uniGain=(s,count,full)=>{for(let v=0;v<UNI;v++){const to=v<count?Math.sqrt(full/count):0,u=s.ug[v],first=u<0;s.g0[v]=first?to:u;s.ug[v]=first||Math.abs(to-u)<1e-3?to:u+(to-u)*.1;
+ const at=v<count?spread(v,count):s.off[v],o=first?at:s.off[v];s.o0[v]=o;s.off[v]=Math.abs(at-o)<1e-3?at:o+(at-o)*.1}};
+const spread=(v,count)=>count>1?MIN(1,v*2/(count-1)-1):0;
+const blamp=(t,d)=>{const u=1-(t<d?t/d:t>1-d?(1-t)/d:1);return u*u*u/6};
+// Osc blend weights in sine, saw, triangle and square order.
+const shapeAt=(t,d,W,pw)=>{let v=W[1]?W[1]*(2*t-1-blep(t,d)):0;
+ if(W[0])v+=W[0]*sn(t);
+ if(W[2])v+=W[2]*(1-4*Math.abs(t-.5)+8*d*(blamp(t,d)-blamp((t<.5?t+.5:t+.5-1),d)));
+ if(W[3])v+=W[3]*.7*pulse(t,d,pw);
+ return v};
+// Zero-mean saw curvature and a square edge with slower overshoot decay.
+const pulse=(t,d,pw)=>pw?(t<.5+pw?1:-1)-2*pw+blep(t,d)-blep(t<.5+pw?t+.5-pw:t-.5-pw,d)
+ :(t<.5?1:-1)+blep(t,d)-blep((t<.5?t+.5:t+.5-1),d);
+function circuitWave(t,d,W,c,s,q,k,pw){
+ let v=shapeAt(t,d,W,pw);
+ if(W[1])v+=c*W[1]*(t*(1-t)-1/6)*1.25;
+ if(W[3]){
+  const u=pulse(t,d,pw),e=s.edge;
+  const a=e[q]+=k*(u-e[q]),b=e[q+SLOTS*UNI]+=.18*k*(a-e[q+SLOTS*UNI]);
+  v+=.7*W[3]*c*(a+.14*(a-b)-u)
+ }
+ return v
+}
+// Two low voices and three high voices as in Solar.
+const DRONE=[[-12,-12,0,0,0],[-12,0,0,12,24],[-12,-5,0,7,12],[-12,0,3,7,12],[-12,-5,0,2,7],[-12,0,4,7,14],[0,12,19.02,24,27.86]];
+const BEAT=[-1,.62,-.37,.83,-.55],PAN=[.5,.3,.7,.15,.85];
+
+// Soft clipper with derivative (1+x²)^(-3/2).
+const soft=SOFT[0];
+// Eight analytic envelope endpoints per block. The L buffer is unused by CV nodes.
+function detailADSR(x,n,sr,g,c){
+ const {st:s,p,L}=x,rem=(s.charge||0)*c,peak=1-.035*rem,up=(1+.22*rem)/((.001+p[0]*p[0]*4)*sr),
+  fall=g?(3+1.6*c)/((.005+p[1]*p[1]*4)*sr):(3+1.5*c)/((.005+p[3]*p[3]*6)*(1+.18*c*s.e)*sr),
+  target=g?p[2]:0,step=EX(-8*fall),mix=p[4]*2-1;
+ if(!g)s.a=0;
+ for(let j=0;j<n;j+=8){
+  let k=MIN(8,n-j);
+  // Only the short attack can hit the peak inside a segment.
+  while(s.a&&k){
+   s.e+=up*(1+c*(1.12-1.8*s.e));k--;
+   if(s.e>=peak){s.e=peak;s.a=0}
+  }
+  if(k)s.e=target+(s.e-target)*(k==8?step:EX(-k*fall));
+  L[j>>3]=s.e*mix
+ }
+ x.v=s.e*mix
+}
+// Preserve the other modulators and rail sag. The control grid stays at BL.
+function cutoffCV(e,x,src,n){
+ const a=e.knots;
+ for(let k=0;k<n;k+=8){
+  let v=0;
+  for(let i=0;i<src.length;i++){const m=src[i];v+=m.detail?m.L[k>>3]:m.v}
+  v/=src.length;
+  if(e.circuit){const t=v/(1+.08*v*v);x.cvLag+=.205*(t-x.cvLag);v+=e.circuit*(x.cvLag-v)}
+  a[k>>3]=MAX(0,MIN(1,x.base[0]+v)-e.rail/6.238)
+ }
+ e.fast=true
+}
+// Interpolate prewarped coefficients, never tan/exp per audio sample.
+function sweepCut(e,n,sr,oct,limit,start,ladder=false){
+ const scale=sr==e.sr?1:2,out=e.sweep;
+ let a=start;
+ for(let j=0;j<n;j+=8){
+  const g=Math.tan(Math.PI*MIN(30*2**(e.knots[j>>3]*9+oct),limit*sr)/sr),b=ladder?g/(1+g):g,
+   len=MIN(8,n-j)*scale,d=(b-a)/len;
+  for(let k=0;k<len;k++)out[j*scale+k]=a+=d;
+  a=b
+ }
+ return out
+}
+// Fade only the wet path when switching models.
+function fadeType(e,x,n,ty){
+ const s=x.st,step=(ty==s.ty?1:-1)*160/e.sr,dry=x.kind=='Delay'?1:1-x.p[2];
+ let v=s.fade;
+ for(let j=0;j<n;j++){
+  x.L[j]=x.L[j]*v+e.il[j]*dry*(1-v);x.R[j]=x.R[j]*v+e.ir[j]*dry*(1-v);
+  v=MIN(1,MAX(0,v+step))
+ }
+ s.fade=v
+}
+function hermite(d,i,lag){
+ const n=d.length;let q=i-lag;if(q<0)q+=n;
+ const j=q|0,f=q-j,a=d[j?j-1:n-1],b=d[j],c=d[j+1<n?j+1:0],r=d[j+2<n?j+2:j+2-n];
+ return b+.5*f*(c-a+f*(2*a-5*b+4*c-r+f*(3*(b-c)+r-a)))
+}
+const OFFSET=TH(.072),bend=(v,a)=>v+a*(TH(v+.072)-OFFSET-v);
+// Each head must reach freshly encoded material before it can read the new model.
+const tap=(s,d,i,time)=>s.changed&&s.age<time+2?0:hermite(d,i,time);
+function colourDelay(e,x,n){
+ const {st:s,p,L,R:Q}=x,{N,ty,mem:z}=s,{il,ir,sr}=e,A=s.d[0],B=s.d[1],a=p[4],wet=p[2],
+  lag=MIN(N-3,Math.floor((1+R(p[0]*7))*15/e.bpm*sr)),sec=lag/sr,
+  fb=p[1]*(.95+.13*a*p[1]**4),rate=MIN(.9,11000/sec/sr),slew=1-EX(-62.83/sr),
+  cutoff=ty==1?MIN(8500,2800/sec):ty==2?7900:ty==3?MIN(16000,rate*sr*.45):.35*sr/6.283,
+  lp=ty?1-EX(-6.283*cutoff*(1-a*.36)/sr):.35-.16*a,hp=a*150/sr,leak=1-EX(-80/sr);
+ if(!s.lag)s.lag=lag;if(!s.motor)s.motor=s.lag;
+ if(a){s.lag=lag;s.x=0}
+ else if(lag!=s.lag&&s.x<=0){s.old=s.lag;s.lag=lag;s.x=1}
+ let i=s.i,f=s.f[0],g=s.f[1],xf=s.x,m=s.motor;
+ for(let j=0;j<n;j++){
+  if(++i==N)i=0;
+  let time=s.lag,wow=0;
+  if(a){m+=(time-m)*slew;time=m}else m=time;
+  if(ty==2){const t=(e.t+j)/sr;wow=sr*(.00068*sn(.63*t)+.000073*sn(6.39*t));time=MIN(N-3,time+wow)}
+  let l=tap(s,A,i,time),r=tap(s,B,i,time);
+  if(ty==2){
+   l=.68*l+.21*tap(s,A,i,time*.667)+.11*tap(s,A,i,time*.332);
+   r=.68*r+.11*tap(s,B,i,time*.667)+.21*tap(s,B,i,time*.332)
+  }
+  if(xf>0){
+   const old=MIN(N-3,s.old+wow);
+   let ol=tap(s,A,i,old),or=tap(s,B,i,old);
+   if(ty==2){
+    ol=.68*ol+.21*tap(s,A,i,old*.667)+.11*tap(s,A,i,old*.332);
+    or=.68*or+.11*tap(s,B,i,old*.667)+.21*tap(s,B,i,old*.332)
+   }
+   l+=(ol-l)*xf;r+=(or-r)*xf;xf-=50/sr
+  }
+  if(s.changed&&++s.age>=N)s.changed=false;
+  const al=il[j],ar=ir[j],u=(al+ar)*.5;
+  if(ty==1){
+   z[0]+=(Math.abs(l)-z[0])*leak;z[1]+=(Math.abs(r)-z[1])*leak;
+   const clock=.00045*sn((e.t+j)*MIN(17500,6200/sec)/sr);
+   l=(l+clock*z[0])*MIN(2,.05+z[0]*1.45);r=(r+clock*z[1])*MIN(2,.05+z[1]*1.45)
+  }
+  f+=(l-f)*lp;g+=(r-g)*lp;
+  if(ty==1||ty==3){l=f;r=g}
+  let left=g*fb,right=f*fb;
+  if(a){
+   z[4]+=(left-z[4])*hp;z[5]+=(right-z[5])*hp;
+   left=bend(left-z[4],a);right=bend(right-z[5],a)
+  }
+  left+=u;
+  if(ty==1){
+   z[2]+=(Math.abs(left)-z[2])*leak;z[3]+=(Math.abs(right)-z[3])*leak;
+   left=TH(left/Math.sqrt(.025+z[2]));right=TH(right/Math.sqrt(.025+z[3]))
+  }else if(ty==2){
+   z[6]+=(left-z[6])*.087;z[7]+=(right-z[7])*.087;
+   left=TH(1.65*left+.08*z[6])*.59;right=TH(1.65*right+.08*z[7])*.59
+  }else if(ty==3){
+   if((z[8]+=rate)>=1){z[8]--;z[9]=R(TH(left)*2048)/2048;z[10]=R(TH(right)*2048)/2048}
+   left=z[9];right=z[10]
+  }else left=TH(left);
+  A[i]=left+Z-Z;B[i]=right+Z-Z;L[j]=al+l*wet;Q[j]=ar+r*wet
+ }
+ s.i=i;s.x=xf;s.motor=m;s.f[0]=f+Z-Z;s.f[1]=g+Z-Z
+}
+// Interpolate independent slow offsets across each block.
+function driftLines(e,s,n,a,count){
+ for(let j=0;j<count;j++){
+  const t=(e.t+n)/e.sr,goal=a*e.sr*.00042*(1+sn(t*(.137+j*.039)+j*.371));
+  s.delta[j]=(goal-s.drift[j])/n
+ }
+}
+function driftReverb(e,x,n){
+ const {st:s,p}=x,{i,d,lp,drift,delta}=s,a=p[4],wet=p[2],fb=.7+p[0]*.28,k=(.8-.7*p[1])*(1-.17*a);
+ driftLines(e,s,n,a,8);
+ for(let j=0;j<n;j++){
+  let sum=0;
+  for(let h=0;h<8;h++){
+   const line=d[h],v=readDelay(line,i[h],line.length,line.length-(drift[h]+=delta[h]));
+   lp[h]+=k*(v-lp[h]);sum+=lp[h]
+  }
+  const l=e.il[j],r=e.ir[j];
+  for(let h=0;h<8;h++){
+   d[h][i[h]]=bend((lp[h]-sum*.25)*fb,a)+(h&1?r:l)*.5+Z-Z;
+   if(++i[h]==d[h].length)i[h]=0
+  }
+  x.L[j]=l+((lp[0]-lp[2]+lp[4]-lp[6])*.6-l)*wet;x.R[j]=r+((lp[1]-lp[3]+lp[5]-lp[7])*.6-r)*wet
+ }
+}
+class Tank {
+ constructor(sr){
+  this.lines=[4.77,3.59,12.73,9.31,22.58,30.51,141.69,149.62,60.48,89.24,106.28,124.99,38.1,43.7,51.3,59.9].map(ms=>new Float32Array(ms*sr/1000|0));
+  this.index=new Int32Array(16);this.z=new Float64Array(36)
+ }
+ reset(){for(const b of this.lines)b.fill(0);this.z.fill(0);this.index.fill(0)}
+ // Use fractional delay for modulated all-pass stages.
+ line(h,u,g=0,mod=0){
+  const b=this.lines[h],i=this.index[h],v=mod?readDelay(b,i,b.length,b.length-mod):b[i],w=u+g*v;
+  b[i]=w+Z-Z;this.index[h]=i+1==b.length?0:i+1;return v-g*w
+ }
+ spring(u,c,hp,lp){
+  const z=this.z;
+  z[c]+=(u-z[c])*hp;u-=z[c];z[2+c]+=(u-z[2+c])*lp;u=z[2+c];
+  for(let j=4+c*14;j<18+c*14;j++){
+   const v=z[j]-.83*u;z[j]=u+.83*v+Z-Z;u=v
+  }
+  return u
+ }
+ run(e,x,n){
+  const {p,st:s}=x,{lp,drift,delta}=s,a=p[4],wet=p[2],spring=s.ty==1,plate=s.ty==2,
+   k=(.89-.74*p[1])*(1-.2*a),fb=.39+.575*p[0],lo=1-EX(-1885/e.sr),hi=1-EX(-28274/e.sr);
+  if(a||s.ty==3)driftLines(e,s,n,.35*(s.ty==3)+a,2);
+  for(let j=0;j<n;j++){
+   const al=e.il[j],ar=e.ir[j],u=(al+ar)*.5;
+   let l,r,m=0,q=0;
+   if(a||s.ty==3){m=drift[0]+=delta[0];q=drift[1]+=delta[1]}
+   const f=a?bend(lp[1]*fb,a):lp[1]*fb,g=a?bend(lp[0]*fb,a):lp[0]*fb;
+   if(spring){
+    const kick=TH(2.4*u)*.53+(u-this.z[32])*.65;this.z[32]=u;
+    l=this.spring(this.line(12,kick+f,0,m),0,lo,hi);r=this.spring(this.line(13,kick+g,0,q),1,lo,hi);
+    l=.72*l+.28*this.line(14,l);r=.72*r+.28*this.line(15,r)
+   }else{
+    const v=this.line(3,this.line(2,this.line(1,this.line(0,u,.75),.75),.625),.625);
+    if(plate){
+     l=this.line(4,v+f,-.66,m);r=this.line(5,v+g,-.66,q);
+     l=this.line(12,this.line(14,l,.59),-.55);r=this.line(13,this.line(15,r,.59),-.55)
+    }else{
+     l=this.line(6,this.line(4,v+f,-.7,m));r=this.line(7,this.line(5,v+g,-.7,q));
+     l=this.line(10,this.line(8,l,.5));r=this.line(11,this.line(9,r,.5));
+     x.L[j]=.5*(this.lines[6][(this.index[6]+3731)%this.lines[6].length]-this.lines[9][(this.index[9]+1777)%this.lines[9].length]);
+     x.R[j]=.5*(this.lines[7][(this.index[7]+4517)%this.lines[7].length]-this.lines[8][(this.index[8]+2011)%this.lines[8].length])
+    }
+   }
+   lp[0]+=(l-lp[0])*k;lp[1]+=(r-lp[1])*k;
+   if(s.ty==3){l=.6*l+x.L[j];r=.6*r+x.R[j]}
+   x.L[j]=al+(l-al)*wet;x.R[j]=ar+(r-ar)*wet
+  }
+ }
+}
+// Drum tunings at the center of the controls. Rows: kick, snare, hat, clap, tom, perc.
+// Hz, pitch excursion, pitch time (ms), amplitude time (ms), second mode Hz,
+// second level, noise, lower/upper noise corners, attack click, drive.
+const KITS=[null,
+ [ // 606: two short resonators, bright metal and noisy toms.
+  [58,8,7,82,112,.53,.012,110,2100,.18,1.35],
+  [196,13,6,47,318,.26,1.5,1450,8900,.18,1.28],
+  [0,0,0,22,0,0,.24,6350,12400,0,1.2],
+  [0,0,8,56,0,0,2.1,1300,5200,0,1.2],
+  [132,26,34,112,210,.17,.22,500,3500,.2,1.25],
+  [490,0,1,25,810,.5,.16,770,3500,.48,1.5]],
+ [ // CR-78: rounded short body, filtered noise, bongo and claves.
+  [66,13,9,66,117,.12,.02,120,1100,.11,1.1],
+  [218,6,12,39,349,.32,1.33,650,5100,.12,1.18],
+  [0,0,0,31,0,0,1.65,4550,9600,0,1.15],
+  [0,0,12,56,0,0,2.45,820,3500,0,1.1],
+  [228,34,19,68,337,.3,.045,400,2700,.19,1.1],
+  [1690,0,1,17,2480,.12,.04,1100,5100,.32,1.05]],
+ [ // 808: long bridged-T ring, two snare modes and a two-pulse cowbell.
+  [49,67,5.1,230,0,0,.006,120,1300,.12,1.57],
+  [180,9,5,72,330,.52,1.52,1100,9600,.17,1.15],
+  [0,0,0,38,0,0,.09,5400,11200,0,1.3],
+  [0,0,10,106,0,0,2.25,850,4600,0,1.2],
+  [106,36,47,160,169,.12,.11,380,2300,.12,1.29],
+  [540,0,1,103,800,.86,0,420,2900,.06,1.08]],
+ [ // 909: shaped triangle and click. Synthesize the cymbal spectrum, no ROM.
+  [52,171,13,154,0,0,.12,200,4200,.75,2],
+  [185,85,18,87,348,.43,1.84,950,12700,.57,1.43],
+  [0,0,0,46,0,0,1.28,6800,14800,0,1.35],
+  [0,0,11,101,0,0,2.35,1150,6600,0,1.42],
+  [115,94,55,147,180,.28,.2,260,3900,.47,1.44],
+  [454,32,5,28,1490,.56,.14,700,4600,.8,1.78]],
+ [ // SDS-V: pitch-bent VCO, tracking noise filter and stick transient.
+  [55,143,41,134,0,0,.27,130,3200,.9,1.7],
+  [156,220,38,114,311,.18,1.7,580,10500,.74,1.45],
+  [0,0,0,54,0,0,1.52,4100,13600,0,1.25],
+  [0,0,14,129,0,0,2.05,740,7400,0,1.45],
+  [96,243,92,190,0,0,.33,180,4300,.66,1.55],
+  [262,479,72,112,449,.13,.4,390,5900,.53,1.62]]
+];
+const DRUM_TAIL=[1,.5,.15,.4,.8,.5],DRUM_RATE=[35,25,0,0,18,0];
+const METAL=[[205,304,369,522,540,800],[211,313,447,517,619,845]];
+function kitDrum(e,x,n){
+ const {st:s,p,L}=x,{sr}=e,hit=s.hit,model=s.model,
+  [freq,bend,ms,tail,second,mix,noise,low,high,tick,drive]=KITS[model][hit],
+  tune=2**((p[1]-.5)*2)*(1-e.rail),dt=tune/sr,amp=p[3]*.71*s.l,
+  scale=.22+3.12*p[2]*p[2],fall=EX(-1000/(sr*scale*tail)),drop=ms?EX(-1000/(sr*ms)):0,
+  click=EX(-1900/sr),lp=1-EX(-6.283*high*Math.sqrt(tune)/sr),hp=1-EX(-6.283*low*Math.sqrt(tune)/sr),
+  hat=hit==2,clap=hit==3,metal=hat&&(model==1||model==3),bell=model==3&&hit==5,
+  phases=s.metal,interval=clap?R(ms*.001*sr):0,burst=clap?EX(-345/sr):0;
+ let {a,ph,ph2,env,sw,edge,seed,lo,hi,bp,ring,snap,carry}=s;
+ if(metal)for(let k=0;k<6;k++)s.inc[k]=METAL[model==1?1:0][k]*dt;
+ // A narrow resonator over a wider high-passed signal gives the hats their bite.
+ const center=hat?MIN(sr*.21,(model==4?9900:model==2?6200:7600)*Math.sqrt(tune)):0,
+  f=hat?Math.tan(Math.PI*center/sr):0,r=metal?.33:.63,D=1/(1+f*(f+r));
+ for(let j=0;j<n;j++,a++){
+  seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;
+  let v=seed/2147483648,body=0;
+  if(metal){
+   let sum=0;
+   for(let k=0;k<6;k++){
+    const d=s.inc[k];let t=phases[k]+d;if(t>=1)t-=1;phases[k]=t;sum+=pulse(t,d,0)
+   }
+   v=noise*v+sum*.78
+  }else if(hat&&model==4){
+   // Metallic partials under the noise attack, with a repeatable low-resolution contour.
+   ph+=5821*dt;ph2+=8443*dt;
+   v=R((v+.32*sn(ph)+.22*sn(ph2)+.18*sn(ph+ph2))*32)/32
+  }else if(!hat&&!clap){
+   const d=(freq+bend*sw)*dt,d2=second*dt*(1+.09*sw);
+   ph+=d;if(ph>=1)ph-=1;ph2+=d2;if(ph2>=1)ph2-=1;
+   if(bell)v=.39*(pulse(ph,d,0)+mix*pulse(ph2,d2,0));
+   else{
+    const tone=model==5||model==4&&hit==0?1-4*Math.abs(ph-.5):sn(ph);
+    body=tone+(mix?mix*sn(ph2)*env:0)
+   }
+  }
+  hi+=lp*((model==5?.32+.68*env:1)*(v-hi));lo+=hp*(hi-lo);
+  const air=hi-lo;
+  let out;
+  if(hat){
+   const h=(air-(r+f)*bp-ring)*D,b=bp+f*h;
+   bp=b+f*h;ring+=2*f*b;
+   out=(metal?b*1.5+air*.22:(air+.78*b)*noise)*env
+  }else if(clap){
+   if(a==0||a==interval||a==2*interval||a==3*interval)snap=1;
+   out=air*noise*(a<3*interval?snap:.52*env+.45*snap);snap*=burst
+  }else{
+   const tonal=hit==1?body*env*.76:body;
+   out=(tonal+air*(bell?2.45:noise*(hit==0?sw:1)))*env+tick*edge*(air+.44)
+  }
+  L[j]=carry+amp*soft(out*drive);carry*=s.fade;
+  env*=fall;sw*=drop;edge*=click
+ }
+ x.R.set(L);s.a=env<1e-5?null:a;s.ph=ph;s.ph2=ph2;s.env=env;s.sw=sw;s.edge=edge;
+ s.seed=seed;s.lo=lo;s.hi=hi;s.bp=bp;s.ring=ring;s.snap=snap;s.carry=carry
+}
+// Allocate buffers at load time to keep the render loop allocation-free.
+const INIT={
+ Osc:(sr,id)=>({...synth(id),ph:phases(0),sp:0,edge:new Float64Array(SLOTS*UNI*2),W:new Float64Array(4).fill(-1),T:new Float64Array(4)}),
+ Pad:()=>({ph:Float64Array.from({length:12},Math.random),dr:new Float64Array(12),mp:new Float64Array(12),sp:new Float64Array(4),e:0,f:new Float64Array(2),n:[],w:new Float64Array(4)}),
+ FM:()=>({cp:0,c2:0,mp:0,y:0,dr:new Float64Array(1),e:0,w:new Float64Array(4)}),
+ Wavetable:(sr,id)=>({...synth(id),ph:phases(0),pr:phases(.31),tb:-1}),
+ Drone:()=>({ph:Float64Array.of(0,.21,.47,.68,.89),q:Float64Array.of(.1,.5,.3,.8,.6),a:new Float64Array(5),b:new Float64Array(5),D:new Float64Array(5),G:new Float64Array(5),dG:new Float64Array(5),amp:new Float64Array(5).fill(-1),n:-1,to:-1,e:0,y:0,w:new Float64Array(4)}),
+ Papa:()=>({ph:0,c:0,r:0,sm:0,f:0,e:0,a:0,g:0,pan:.5,n:60,w:new Float64Array(4)}),
+ Polivoks:()=>({z:new Float64Array(4),f:new Float64Array(2).fill(-1)}),
+ Noise:(sr,id)=>({e:0,g:0,rng:Int32Array.of(id*7919+1,id*104729+7),f:new Float64Array(2),w:new Float64Array(4)}),
+ Drum:(sr,id)=>({model:0,seed:(id*2654435761|0)||1,fade:EX(-2300/sr),carry:0,
+  metal:Float64Array.of(.11,.76,.39,.2,.9,.42),inc:new Float64Array(6)}),
+ Sampler:()=>({sample:null,sampleKey:undefined,voices:Array.from({length:8},()=>({pos:0,end:0,step:1,level:1,fade:0,active:0})),held:new Float64Array(8),count:0,next:0}),
+ SEM:()=>({h:[new Half,new Half],z:new Float64Array(8),band:-1}),
+ ZDF:()=>({h:[new Half,new Half],z:new Float64Array(14),loop:new Float64Array(4),q:-1,m:0}),
+ Filter:()=>({e:0,g:0,f:-1,dr:0,z:new Float64Array(10)}),
+ Dist:()=>({f:new Float64Array(2),h:[new Half,new Half]}),
+ Saturator:()=>({ty:-1,fade:1,env:0,z:new Float64Array(18),h:[new Half,new Half],g:-1,c:1,b:0,off:0,m:0,o:1}),
+ TransientShaper:()=>({pk:0,hold:0,lag:0,long:0,g:1,o:-1,e:0}),
+ EQ:()=>({l:new Float64Array(2),h:new Float64Array(2),g:null}),
+ Echo:sr=>{const N=Math.ceil(sr*6.1);return{N,d:stereo(N),i:0,t:-1,d0:-1,d1:-1,hp:new Float64Array(2),lp:new Float64Array(2)}},
+ Chorus:sr=>{const N=Math.ceil(sr*.05);return{N,d:stereo(N),i:0,ph:0,d0:-1,d1:-1}},
+ Flanger:sr=>{const N=Math.ceil(sr*.012);return{N,d:stereo(N),i:0,ph:0,d0:-1}},
+ Phaser:()=>({z:new Float64Array(12),f:new Float64Array(2),ph:0,a:-2}),
+ Delay:sr=>{const N=sr*4|0;return{N,d:stereo(N),i:0,f:new Float64Array(2),lag:0,old:0,x:0,ty:-1,fade:1,motor:0,age:0,mem:new Float64Array(11)}},
+ Reverb:sr=>({ty:-1,fade:1,d:[29.7,37.1,41.1,43.7,53.9,61.3,67.7,73.1].map(ms=>new Float32Array(ms*sr/1000|0)),i:new Int32Array(8),lp:new Float64Array(8),drift:new Float64Array(8),delta:new Float64Array(8),tank:null,conv:null}),
+ Shimmer:sr=>({d:[67,79,89,101,113,127,139,151].map(m=>new Float32Array(m*sr/1000|0)),i:new Int32Array(8),lp:new Float64Array(8),v:new Float64Array(8),g:new Float64Array(8),b:new Float32Array(sr*.2|0),w:0,ph:0,a:0,c:0,rk:-1}),
+ PitchShift:sr=>{const N=Math.ceil(sr*.2);return{N,d:stereo(N),i:0,ph:0}},
+ TimeWarp:sr=>{const N=Math.ceil(sr*12.1);return{N,d:stereo(N),i:0,x:0,dl:-1,od:0,vol:-1}},
+ Compressor:()=>({env:0,e:0,k:1,c:0}),
+ MidiMix:()=>({a:[],b:[]}),
+ BeatRepeat:sr=>{const N=Math.ceil(sr*6.1);return{N,d:stereo(N),z:new Float64Array(8),on:0,held:0,wg:0,t:0,u:0,len:1,end:0,rep:0,gt:0,ratio:1,amp:1,dg:1,c0:0,c1:0,l0:0,l1:0,e:0,a:0,g:4}},
+ MidiSwitch:()=>({lit:0,r:0,i:0,pg:0,on:0,held:0,m:0,cur:-1,rep:0,e:0,a:0,g:0,ll:1,last:[60],ev:Array.from({length:8},()=>({at:0,len:0,l:1,n:[]}))}),
+ MidiChopper:()=>({s:[]}),
+};
+
+// Separate kernels let the JIT optimize each block type independently.
+const K={
+ Euclid(e,x){
+ const{p,st:s,note:o}=x,{st,fr,pos,sr,nt,g,ns}=e;
+const n=1+R(p[0]*15),c=st%n;o.n[0]=24+R(p[3]*48)+[0,7,3,12,5,10,2][c%7];o.g=euc(c+R(p[2]*15),R(p[1]*n),n)&&fr<.5?1:0;
+ },
+ Steps(e,x){
+ const{p,st:s,note:o}=x,{st,fr,pos,sr,nt,g,ns}=e;
+const v=p[st%8];if(v)o.n[0]=36+R(v*36);o.g=v&&fr<.5?1:0;o.l=p[8+st%8];
+ },
+ Subharm(e,x){
+ const{p,st:s,note:o}=x,{st,fr,pos,sr,nt,g,ns}=e;
+const root=36+R(p[0]*36),a=st%(1+R(p[3]*7))==0,b=st%(1+R(p[4]*7))==0;o.g=(a||b)&&fr<.5?1:0;
+    if(o.g){o.n[0]=root;o.n[1]=root-12*Math.log2(1+R(p[a?1:2]*7))}
+ },
+ Chords(e,x){
+ const{p,st:s,note:o}=x,{st,fr,pos,sr,nt,g,ns}=e;
+const len=16*(1+R(p[6]*3)),deg=R(p[2+Math.floor(st/len)%4]*6),set=SC[R(p[1])],key=48+R(p[0]*11)*7%12;
+    for(let j=0;j<4;j++){const d=deg+2*j;o.n[j]=key+set[d%7]+12*Math.floor(d/7)}o.g=st%len+fr<len-.5?1:0;
+ },
+ Wander(e,x){
+ const{p,st:s,note:o}=x,{st,fr,pos,sr,nt,g,ns}=e;
+const len=16<<R(p[2]*3),k=Math.floor(st/len),nw=k!==s.k;
+    if(nw){s.k=k;s.e=k%8?((s.e??0)+[3,5,4,2,1,6][hash(k*1.7+x.id)*(3+R(p[5]*3))|0])%7:0}
+    if(nw||!(e.c&1)){const set=SC[R(p[1]*3)],key=48+R(p[0]*11)*7%12,r=hash(k*3.1+x.id),q=hash(k*5.3+x.id),c=p[3];let d=s.e;
+     if((set[(d+4)%7]-set[d]+12)%12==6)s.e=d=(d+2)%7; // Avoid diminished chords in ambient progressions.
+     o.n[0]=key+set[d];o.n.length=4;
+     // Choose the octave nearest each voice's register for smoother voice leading.
+     for(let j=1;j<4;j++){const deg=j==1?(r<c*.25?1:2):j==2?(q<c?6:4):r<c&&(set[(d+1)%7]-set[d]+12)%12!=1?8:4,pc=key+set[(d+deg)%7];o.n[j]=pc+12*R((48+j*(7+p[4]*5)-pc)/12)}}
+    o.g=st%len+fr<len-.5?1:0;
+ },
+ Clip(e,x){
+ const{p,st:s,note:o}=x,{st,fr,pos,sr,nt,g,ns}=e;
+const len=16<<R(p[0]*3),q=pos%len;let k=0,m=-1;
+    for(let j=0;j<x.notes.length;j++){const e=x.notes[j];if(e[0]<len&&q>=e[0]&&q<e[0]+e[1]-.06){o.n[k++]=e[2];if(e[0]>=m){m=e[0];o.l=e[3]}}}
+    if(k)o.n.length=k;o.g=k&&m==s.m?1:0;s.m=m; // Drop the gate for one control block on a new onset.
+ },
+ MidiMix(e,x){
+ const{p,st:s,note:o}=x,{st,fr,pos,sr,nt,g,ns}=e;
+const B=x.b?.note,sp=36+R(p[4]*36),m=R(p[0]*7);s.a??=[];s.b??=[];
+    let a=nt?.g&&sift(s.a,nt.n,R(p[2]*4),sp,0)?1:0,b=B?.g&&sift(s.b,B.n,R(p[3]*4),sp,R(p[5]*48)-24)?1:0;
+    if(b&&!s.pb)s.ok=Math.random()<p[6];s.pb=b;if(!s.ok)b=0;
+    const la=Math.min(1,2-2*p[1]),lb=Math.min(1,2*p[1]),rhythm=m==3||m==4,both=a&&b;
+    if(!rhythm){if(!la)a=0;if(!lb)b=0}
+    let ua=a,ub=b;
+    if(m==1&&a)ub=0;else if(m==2&&b)ua=0;else if(m==3)ub=0;else if(m==4)ua=0;else if(m==6&&a&&b)ua=ub=0;else if(m==7)st>>4&1?ua=0:ub=0;
+    const on=rhythm||m==5?both:ua||ub,bits=on?(ua?1:0)+(ub?2:0):0;
+    if(on){let k=0;if(ua)for(let j=0;j<s.a.length;j++)o.n[k++]=s.a[j];if(ub)for(let j=0;j<s.b.length;j++)if(!ua||!s.a.includes(s.b[j]))o.n[k++]=s.b[j];o.n.length=k;const d=R(p[7]*48)-24;for(let j=0;j<k;j++)o.n[j]+=d;
+     o.l=m==3?B.l:m==4?nt.l:Math.max(ua?nt.l*la:0,ub?B.l*lb:0)}
+    o.g=on&&!(bits&~s.bits)?1:0;s.bits=bits;
+ },
+ Scale(e,x){
+ const{p,st:s,note:o}=x,{st,fr,pos,sr,nt,g,ns}=e;
+const root=R(p[0]*11),set=SC[R(p[1]*4)];for(let i=0;i<ns.length;i++){let n=R(ns[i]);while(!set.includes(((n-root)%12+12)%12))n--;o.n[i]=n}o.n.length=ns.length;o.g=g;
+ },
+ Pitch(e,x){
+ const{p,st:s,note:o}=x,{st,fr,pos,sr,nt,g,ns}=e;
+const d=R(p[0]*48)-24;for(let i=0;i<ns.length;i++)o.n[i]=ns[i]+d;o.n.length=ns.length;o.g=g;
+ },
+ Arp(e,x){
+ const{p,st:s,note:o}=x,{st,fr,pos,sr,nt,g,ns}=e;
+const d=1+R(p[0]*3),c=Math.floor(pos/d),len=ns.length*(1+R(p[2]*2)),m=R(p[1]*3);
+    const j=m==0?c%len:m==1?len-1-c%len:m==2?(len>1?len-1-Math.abs(c%(2*len-2)-len+1):0):Math.floor(hash(c)*len);
+    o.n[0]=ns[j%ns.length]+12*Math.floor(j/ns.length);o.g=g&&pos/d%1<.1+p[3]*.85?1:0;
+ },
+ Melorhythm(e,x){
+ const{p,st:s,note:o}=x,{st,fr,pos,sr,nt,g,ns}=e;
+put(o.n,ns);o.g=g&&euc(st%16+R(p[1]*15),R(p[0]*16),16)&&hash(st)<p[2]&&fr<.6?1:0;
+ const m=R(p[3]*6);if(!m||!ns.length)return;
+ if(o.g&&s.at!=st){s.at=st;s.c=(s.c??-1)+1}
+ const c=s.c??0,L=ns.length,N=L*(1+R(p[4]*2)),a=c%N,
+  j=m==1?a:m==2?N-1-a:m==3?[0,2,1,2][c%4]+L*((c>>2)%(N/L)):m==4?(a&1?N-1-(a>>1):a>>1):m==5?[0,1,2,1,3,2,0,2][c%8]+L*((c>>3)%(N/L)):Math.floor(hash(c)*N);
+ o.n[0]=ns[j%L]+12*Math.floor(j/L);o.n.length=1;
+ },
+ MidiChopper(e,x){
+ const{p,st:s,note:o}=x,{st,fr,pos,sr,nt,g,ns}=e;
+const div=[.5,1,2,3,4][R(p[2]*4)],r=R(p[0]*5);let hit=0;
+    if(r){const u=pos/div;let j=Math.floor(u);if(j&1&&u-j<p[6]*.5)j--;if(j!==s.j){s.j=j;const q=PAT[r-1];hit=g&&q[j%q.length]=='x'}}else hit=g&&!s.g;
+    s.g=g;
+    if(hit&&Math.random()<p[5]){s.s??=[];put(s.s,ns);s.s.sort((a,b)=>a-b);
+     const m=R(p[1]*5),n=s.s.length,L=n*(1+R(p[4]*2)),c=s.c=(s.c??-1)+1;
+     if(m==0||m==5&&c%2){const from=m==5&&n>1?1:0,up=m?0:12*(c%(L/n));for(let j=from;j<n;j++)o.n[j-from]=s.s[j]+up;o.n.length=n-from}
+     else{const j=m==5?0:m==1?c%L:m==2?L-1-c%L:m==3?(L>1?L-1-Math.abs(c%(2*L-2)-L+1):0):Math.floor(hash(c)*L);o.n[0]=s.s[j%n]+12*Math.floor(j/n);o.n.length=1}
+     s.l=(nt.l??1)*(c%4?1-p[7]*.6:1);s.end=pos+.25*64**p[3];s.gap=1}
+    o.l=s.l??1;o.g=!s.gap&&pos<s.end?1:0;s.gap=0; // A one-block gate gap retriggers envelopes.
+ },
+ // Loop the first grid division from one of up to four note inputs.
+ MidiSwitch(e,x,n){
+  const{p,st:s,note:o}=x,{pos}=e,c=MIN(4,x.in.length),mode=R(p[0]*2),k=Math.floor(pos/MS_EVERY[R(p[2]*6)]);
+  // Random selection always changes inputs when possible.
+  if(k!==s.k){s.k=k;s.r=c>1?(s.r+1+(hash(k*1.3+x.id)*(c-1)|0))%c:0}
+  const i=!c?0:mode==0?MIN(c-1,R(p[1]*3)):mode==1?k%c:s.r%c,src=c?x.in[i].note:null,g=src?src.g:0,moved=i!==s.i,onset=g&&(!s.pg||moved);
+  if(g){put(s.last,src.n);s.ll=src.l}s.i=i;s.pg=g;
+  const base=MS_GRID[R(p[5]*7)],ik=Math.floor(pos/MS_IV[R(p[4]*5)]),gk=Math.floor(pos/base),hold=p[10]>.5,
+   pick=()=>{const v=p[7];return MS_GRID[MIN(7,MAX(0,R(p[5]*7)+(v?R(rnd()*v*3):0)))]};
+  // Manual repeats start on the grid. Automatic repeats use interval and chance.
+  if(hold?!s.held&&gk!==s.gk:ik!==s.ik&&hash(ik*2.7+x.id*.31)<p[3]){s.on=1;s.held=hold;s.t0=s.ss=pos;s.end=pos+BR_GATE[R(p[6]*11)];s.len=base;s.rep=0;s.m=0;s.cur=-1}
+  s.ik=ik;s.gk=gk;
+  if(s.on&&(pos<s.ss||(s.held?!hold:pos>=s.end))){s.on=0;s.held=0}
+  if(s.on&&pos-s.ss>=s.len){s.ss+=s.len;s.rep++;s.len=pick();s.cur=-1}
+  if(!s.on||!s.rep){
+   if(s.on){if(g&&(onset||!s.m)&&s.m<8){const v=s.ev[s.m++];v.at=pos-s.t0;v.len=0;v.l=src.l;put(v.n,src.n)}
+    if(g&&s.m){const v=s.ev[s.m-1];v.len=pos-s.t0-v.at+n*e.bpm/15/e.sr}}
+   if(g){put(o.n,src.n);o.l=src.l}
+   o.g=moved&&g?0:g; // A one-block gate gap retriggers envelopes after switching inputs.
+  }else{
+   const u=pos-s.ss;let j=s.m-1;while(j>=0&&u<s.ev[j].at)j--;
+   // Fall back to the last note when the captured division was silent.
+   const v=s.m?s.ev[j]:null,at=v?v.at:0,len=v?v.len:s.len*.5,on=(!s.m||j>=0)&&u<MIN(at+len,s.len*.85),id=s.m?j:0;
+   if(on){const from=v?v.n:s.last,shift=MAX(-36,MIN(36,(R(p[9]*24)-12)*s.rep));
+    for(let q=0;q<from.length;q++)o.n[q]=from[q]+shift;o.n.length=from.length;o.l=(v?v.l:s.ll)*(1-p[8]*.5)**s.rep}
+   o.g=on&&s.cur===id?1:0;s.cur=on?id:-1;
+  }
+  s.lit=o.g?6144:MAX(0,s.lit-n);s.e=i;s.a=s.on?s.rep+1:0;s.g=s.lit>0
+ },
+ Osc(e,x,n){
+  const{p,st:s,L,R:Q}=x,{sr,g}=e,poly=p[8]>.5;if(g)s.l=e.nt.l;voices(s,e,poly);mute(x);
+  if(!g&&silent(s)){s.ve.fill(0);s.e=0;s.w.fill(0);return}
+  const ka=1-EX(-1/(.005*sr)),kr=1-EX(-1/((.02+p[2]*p[2]*2)*sr)),amp=p[3]*.35*(s.l??1),sh=p[4]*.18,decay=.99995**n,kick=.05*Math.sqrt(n);
+  // Combine wave and morph into four weights once per block.
+  const a=R(p[5]*3),m=p[6],W=s.W,T=s.T,first=W[0]<0;T.fill(0);T[a]+=1-m;T[(a+1)%4]+=m;
+  for(let i=0;i<4;i++)W[i]=first||Math.abs(T[i]-W[i])<1e-3?T[i]:W[i]+(T[i]-W[i])*.25;
+  const count=1+R(p[7]*6);uniGain(s,count,3);
+  for(let v=0;v<count;v++)s.dr[v]=s.dr[v]*decay+rnd()*kick;
+  const vintage=p[11],circuit=p[10],edge=circuit?1-EX(-105000/sr):0;
+  const glide=p[9]*p[9]*.35,to=s.vn[0];s.gl=glide<1e-4||s.gl<0?to:to+(s.gl-to)*EX(-n/(glide*sr));
+  for(let i=0;i<SLOTS;i++){if(!slotEnv(s,i,ka,kr,n,vintage))continue;const f=hz(!poly&&!i?s.gl:s.vn[i],e),E=s.E;
+   for(let v=0;v<UNI;v++){let u=s.g0[v];const u1=s.ug[v];if(!u&&!u1)continue;
+    const q=i*UNI+v,t=s.trim[q],pw=vintage*t.pulse,bias=sh+vintage*t.bias,
+     off=s.off[v],d=f*2**((off*p[0]*25+s.dr[v])/1200)/sr*(vintage?1+vintage*drift(t,e.t/sr):1),du=(u1-u)/n,dp=(s.o0[v]-off)*.25/n;let ph=s.ph[q],pan=.5-s.o0[v]*.25;
+    for(let j=0;j<n;j++){ph+=d;if(ph>=1)ph-=1;u+=du;pan+=dp;const w0=circuit?circuitWave(ph,d,W,circuit,s,q,edge,pw):shapeAt(ph,d,W,pw),w=(w0-bias*(w0*w0-.333))*E[j]*u;L[j]+=w*pan;Q[j]+=w*(1-pan)}s.ph[q]=ph}}
+  const d=hz(poly?s.sn:s.gl,e)*.5/sr,gate=g?1:0,k=gate?ka:kr,pt=poly?.6:1,pg0=s.pg<0?pt:s.pg,dpg=(pt-pg0)*.25/n;let ph=s.sp,env=s.e,pg=pg0;
+  for(let i=0;i<n;i++){ph+=d;if(ph>=1)ph-=1;env+=(gate*1.2-env)*k;if(env>1)env=1;pg+=dpg;const sub=p[1]?pulse(ph,d,0)*p[1]*env:0;L[i]=(L[i]*pg+sub)*amp;Q[i]=(Q[i]*pg+sub)*amp}
+  s.sp=ph;s.e=env;s.pg=Math.abs(pt-pg)<1e-3?pt:pg;warm(L,n,s.w,0,p[4],sr);warm(Q,n,s.w,1,p[4],sr)
+ },
+ Pad(e,x,n){
+  const{p,st:s,L,R:Q}=x,{sr,g}=e;if(g){put(s.n,e.ns);s.l=e.nt.l}if(!g&&s.e<1e-5){s.e=0;s.w.fill(0);s.f.fill(0);mute(x);return}
+  const k=1-EX(-1/((g?.035+p[0]*5:.1+p[1]*5)*sr)),sh=p[4]*.18,pw=p[5],xm=p[6]*.9,sub=p[7];mute(x);
+  for(let j=0;j<MIN(4,s.n.length);j++){const f=hz(s.n[j],e);for(let v=0;v<3;v++){const q=j*3+v,d=f*(1+(v-1)*p[2]*.012+.0015*SIN(e.pos*.13+q)+wander(s.dr,q)*p[4]*.00058)/sr,pan=.5+(1-v)*.35;let ph=s.ph[q];
+    if(!pw&&!xm)for(let i=0;i<n;i++){ph+=d;if(ph>=1)ph-=1;const w0=2*ph-1-blep(ph,d),w=w0-sh*(w0*w0-.333);L[i]+=w*pan;Q[i]+=w*(1-pan)}
+    else{let m=s.mp[q];const dm=d*.5003,norm=1-.3*pw; // Shape blends saw into square. Xmod uses the sub sine for FM.
+     for(let i=0;i<n;i++){const c=m*4096,t=c|0,u=t&4095,di=d*(1+xm*(ST[u]+(ST[u+1]-ST[u])*(c-t)));m+=dm;ph+=di;if(ph>=1)ph-=1;const h=ph<.5?ph+.5:ph+.5-1,w0=(2*ph-1-blep(ph,di)-pw*(2*h-1-blep(h,di)))*norm,w=w0-sh*(w0*w0-.333);L[i]+=w*pan;Q[i]+=w*(1-pan)}s.mp[q]=m%1}
+    s.ph[q]=ph}
+   if(sub>.001){const d=f*.5/sr;let ph=s.sp[j];for(let i=0;i<n;i++){ph+=d;const w=sn(ph)*sub*1.3;L[i]+=w;Q[i]+=w}s.sp[j]=ph%1}}
+  const a=1-EX(-1256*2**(p[3]*6)/sr),amp=.12*(s.l??1);let l=s.f[0],r=s.f[1],env=s.e;
+  for(let i=0;i<n;i++){env+=(g*1.2-env)*k;if(env>1)env=1;l+=(L[i]-l)*a;r+=(Q[i]-r)*a;L[i]=l*env*amp;Q[i]=r*env*amp}
+  s.f[0]=l;s.f[1]=r;s.e=env;warm(L,n,s.w,0,p[4],sr);warm(Q,n,s.w,1,p[4],sr)
+ },
+ FM(e,x,n){
+  const{p,st:s,L,R:Q}=x,{sr,g}=e;if(g){s.n=e.ns[0];s.l=e.nt.l}if(!g&&s.e<1e-5){s.e=0;s.w.fill(0);mute(x);return}
+  const inc=hz(s.n??60,e)*(1+wander(s.dr,0)*p[4]*.00058)/sr,mi=inc*2**(p[0]*4-2+p[6]*p[6]*.06),idx=p[1]*10/6.283185307,k=1-EX(-1/((g?.007:.01+p[2]*3)*sr)),amp=p[3]*.28*(s.l??1);
+  const fb=p[5]*p[5]*.3,inc2=inc*2**(p[7]*p[7]*.015),wide=MIN(1,p[7]*6);let cp=s.cp,c2=s.c2,mp=s.mp,y=s.y,env=s.e;
+  if(!fb&&!wide)for(let i=0;i<n;i++){cp+=inc;if(cp>=1)cp-=1;mp+=mi;if(mp>=1)mp%=1;env+=(g*1.2-env)*k;if(env>1)env=1;L[i]=sn(cp+sn(mp)*idx)*env*amp}
+  else for(let i=0;i<n;i++){cp+=inc;if(cp>=1)cp-=1;c2+=inc2;if(c2>=1)c2-=1;mp+=mi;if(mp>=1)mp-=1;env+=(g*1.2-env)*k;if(env>1)env=1;
+   const m=sn(mp+y*fb),l=sn(cp+m*idx)*env*amp;y=(y+m)*.5;L[i]=l;if(wide)Q[i]=l+(sn(c2+m*idx)*env*amp-l)*wide}
+  s.cp=cp;s.c2=c2;s.mp=mp;s.y=y;s.e=env;warm(L,n,s.w,0,p[4],sr);
+  if(wide)warm(Q,n,s.w,1,p[4],sr);else{Q.set(L);s.w[2]=s.w[0];s.w[3]=s.w[1]}
+ },
+ Wavetable(e,x,n){
+  const{p,st:s,L,R:Q}=x,{sr,g}=e,poly=p[8]>.5;if(g)s.l=e.nt.l;voices(s,e,poly);mute(x);
+  if(!g&&silent(s)){s.ve.fill(0);s.w.fill(0);return}
+  const wd=1+wander(s.dr,0)*p[4]*.00058,ka=1-EX(-1/(.014*sr)),kr=1-EX(-1/((.015+p[2]*3)*sr)),amp=p[3]*.35*(s.l??1),dt=2**((p[1]-.5)*.24),N=2048,T=WT_NAMES.length;
+  // Morph advances up to two tables from the selected table.
+  const tt=R(p[5]*(T-1));s.tb=s.tb<0||Math.abs(tt-s.tb)<1e-3?tt:s.tb+(tt-s.tb)*.25;
+  const pos=s.tb+p[0]*2,a=pos|0,m=pos-a,A=a%T*N,B=(a+1)%T*N,count=1+R(p[6]*6);uniGain(s,count,1);
+  const vintage=p[9],aa=p[10];
+  for(let i=0;i<SLOTS;i++){if(!slotEnv(s,i,ka,kr,n,vintage))continue;const f=hz(s.vn[i],e)*wd/sr,E=s.E;
+   for(let v=0;v<UNI;v++){let u=s.g0[v];const u1=s.ug[v];if(!u&&!u1)continue;
+    const q=i*UNI+v,trim=s.trim[q],bias=vintage*trim.bias,
+     off=s.off[v],d=f*2**(off*p[7]*50/1200)*(vintage?1+vintage*drift(trim,e.t/sr):1),dr=d*dt,du=(u1-u)/n,dp=(s.o0[v]-off)*.7/n;let ph=s.ph[q],pr=s.pr[q],gl=1-s.o0[v]*.7;
+    // Crossfade before Nyquist, using the faster stereo oscillator.
+    let level=0,blend=0;
+    if(aa){
+     let top=MAX(d,dr)*32;
+     while(level<5&&top>=.49){level++;top*=.5}
+     if(level<5&&top>.39)blend=(top-.39)*10*(level?1:aa)
+    }
+    const bank=WT_BANK[level],next=WT_BANK[level+1],raw=level&&aa<.99999?1-aa:0;
+    // Most voices stay on a single table pair for the entire block.
+    if(!blend&&!raw&&!bias){
+     for(let j=0;j<n;j++){
+      ph+=d;if(ph>=1)ph-=1;pr+=dr;if(pr>=1)pr-=1;u+=du;gl+=dp;
+      const k=E[j]*u,t=ph*N,h=t|0,v=pr*N,r=v|0;
+      L[j]+=wtRead(bank,A,B,m,h,(h+1)&2047,t-h)*k*gl;
+      Q[j]+=wtRead(bank,A,B,m,r,(r+1)&2047,v-r)*k*(2-gl)
+     }
+    }else for(let j=0;j<n;j++){ph+=d;if(ph>=1)ph-=1;pr+=dr;if(pr>=1)pr-=1;u+=du;gl+=dp;const k=E[j]*u,gr=2-gl;
+     let t=ph*N,h=t|0,z=t-h,w=(h+1)&(N-1),l=wtRead(bank,A,B,m,h,w,z);
+     if(blend)l+=(wtRead(next,A,B,m,h,w,z)-l)*blend;
+     if(raw)l+=(wtRead(WT,A,B,m,h,w,z)-l)*raw;
+     t=pr*N;h=t|0;z=t-h;w=(h+1)&(N-1);let r=wtRead(bank,A,B,m,h,w,z);
+     if(blend)r+=(wtRead(next,A,B,m,h,w,z)-r)*blend;
+     if(raw)r+=(wtRead(WT,A,B,m,h,w,z)-r)*raw;
+     if(bias){l-=bias*l*l*l;r-=bias*r*r*r}
+     L[j]+=l*k*gl;Q[j]+=r*k*gr}
+    s.ph[q]=ph;s.pr[q]=pr}}
+  const pt=poly?.6:1,pg0=s.pg<0?pt:s.pg,dpg=(pt-pg0)*.25/n;let pg=pg0;
+  for(let i=0;i<n;i++){pg+=dpg;L[i]*=amp*pg;Q[i]*=amp*pg}
+  s.pg=Math.abs(pt-pg)<1e-3?pt:pg;warm(L,n,s.w,0,p[4],sr);warm(Q,n,s.w,1,p[4],sr)
+ },
+ Noise(e,x,n){
+  const{p,st:s}=x,{sr,g}=e;if(g&&!s.g)s.e=1;s.g=g;if(s.e<1e-5){s.e=0;s.w.fill(0);s.f.fill(0);mute(x);return}
+  const a=1-EX(-6.283*80*225**p[0]/sr),k=EX(-1/((.03+p[1]*5)*sr)),thru=p[3],amp=p[2]*.22;let env=s.e;
+  for(let c=0;c<2;c++){const b=c?x.R:x.L;let z=s.rng[c],f=s.f[c];env=s.e;
+   for(let i=0;i<n;i++){z^=z<<13;z^=z>>>17;z^=z<<5;const white=z/2147483648;f+=(white-f)*a;b[i]=(f*(1-thru)+white*thru)*env*amp;env*=k}
+   s.rng[c]=z;s.f[c]=f;warm(b,n,s.w,c,.25,sr)}
+  s.e=env
+ },
+ Sampler(e,x,n){
+  const{p,st:s,L,R:Q}=x,{sr,ns}=e,b=s.sample;mute(x);
+  if(b&&e.g){let count=0;for(let j=0;j<MIN(ns.length,8);j++){const note=ns[j];let held=0;for(let h=0;h<s.count;h++)if(s.held[h]==note)held=1;
+     if(!held){const v=s.voices[s.next++&7],slice=MAX(1,1+R(p[1]*31)),index=((note-48)%slice+slice)%slice,cut=p[0]>.5;v.pos=cut?Math.floor(b.left.length*index/slice):0;v.end=cut?MIN(b.left.length,Math.floor(b.left.length*(index+1)/slice)):b.left.length;v.step=b.rate/sr*(cut?1:2**((note-48)/12));v.level=e.nt.l;v.fade=0;v.active=1}
+     s.held[count++]=note}s.count=count}else s.count=0;
+  if(!b)return;
+  for(const v of s.voices){if(!v.active)continue;const amp=v.level*p[2]*2;
+   for(let i=0;i<n;i++){const j=v.pos|0;if(j+1>=v.end){v.active=0;break}const f=v.pos-j,a=MIN(1,v.fade++/(sr*.001),(v.end-v.pos)/(b.rate*.001))*amp;
+    L[i]+=(b.left[j]+(b.left[j+1]-b.left[j])*f)*a;Q[i]+=(b.right[j]+(b.right[j+1]-b.right[j])*f)*a;v.pos+=v.step*(1-e.rail)}}
+ },
+ Drum(e,x,n){
+  const{p,st:s,L,R:Q}=x,{sr,g}=e;
+  // Latch the machine on a trigger. Moving Type never cuts a ringing drum.
+  if(g&&!s.g){
+   const model=R(p[4]*5);
+   s.carry=model||s.model?L[n-1]:0;s.model=model;s.a=0;s.ph=0;s.l=e.nt.l;
+   if(model){
+    s.hit=R(p[0]*5);if(model==4&&s.hit==2)s.seed=0x90909;
+    s.ph2=model==5||model==4&&s.hit==0?.25:0;s.ph=s.ph2;
+    s.env=s.sw=s.edge=1;s.lo=s.hi=s.bp=s.ring=s.snap=0
+   }
+  }
+  s.g=g;if(s.a==null){mute(x);return}
+  if(s.model)return kitDrum(e,x,n);
+  const ty=R(p[0]*5),tau=.01+p[2]*p[2]*.4*DRUM_TAIL[ty],rate=DRUM_RATE[ty],tune=2**((p[1]-.5)*2)*(1-e.rail)/sr*6.283,amp=p[3]*.8*(s.l??1),k=EX(-1/(sr*tau)),ks=EX(-rate/sr);
+  let env=EX(-s.a/(sr*tau)),sw=EX(-s.a*rate/sr),ph=s.ph,w0=s.w||0,a=s.a;
+  for(let i=0;i<n;i++){const t=a++/sr,w=rnd(),hp=(w-w0)*.6;w0=w;
+   ph+=(ty==0?45+150*sw:ty==1?180:ty==4?90+80*sw:ty==5?520:0)*tune;
+   L[i]=(ty==0?TH(SIN(ph)*2*env):ty==1?(SIN(ph)*sw+hp)*env:ty==2?hp*env:ty==3?hp*(t<.03?EX(-(t%.01)*300):env):ty==4?SIN(ph)*env:SIN(ph+3*env*SIN(ph*1.41))*env)*amp;
+   env*=k;sw*=ks}
+  if(s.carry){for(let i=0;i<n;i++){L[i]+=s.carry;s.carry*=s.fade}if(Math.abs(s.carry)<1e-8)s.carry=0}
+  Q.set(L);s.ph=ph;s.w=w0;s.a=env<1e-5&&a>sr*.05?null:a
+ },
+ Drone(e,x,n){
+  const{p,st:s,L,R:Q}=x,{sr,g,nt}=e,hold=p[9]>.5,on=hold||g?1:0;
+  if(nt){if(g||s.to<0)s.to=e.ns[0]+R(p[0]*36)-12}else s.to=24+R(p[0]*36);
+  if(!on&&s.e<1e-5){s.e=0;s.w.fill(0);mute(x);return}
+  s.n=s.n<0?s.to:s.to+(s.n-s.to)*EX(-n/(.25*sr)); // Glide to the target pitch as the knob moves.
+  const k=1-EX(-1/((on?.01+p[6]*p[6]*5:.02+p[7]*p[7]*8)*sr)),amp=p[8]*.24,set=DRONE[R(p[1]*6)],beat=p[2]*p[2]*40,volt=p[3],mod=p[5];
+  const f=hz(s.n+MIN(0,volt-.5)*48,e)/sr,fm=MAX(0,volt-.5)*1.4,wk=MIN(1,p[4]*2),width=.5-MAX(0,p[4]-.5)*.76,norm=1-.35*wk;
+  const{ph,q,a,b,D,G,dG}=s;
+  for(let i=0;i<5;i++){q[i]+=(.07+.05*i*.7)*n/sr;if(q[i]>=1){q[i]%=1;a[i]=b[i];b[i]=rnd()}
+   const h=q[i],u=a[i]+(b[i]-a[i])*h*h*(3-2*h); // Photocell response slowly varies gain and pitch.
+   D[i]=f*2**(set[i]/12+(BEAT[i]*beat+u*mod*9)/1200);const to=1-mod*.85*(.5+.5*u),from=s.amp[i]<0?to:s.amp[i];s.amp[i]=to;G[i]=from;dG[i]=(to-from)/n}
+  let env=s.e,y=s.y;
+  for(let j=0;j<n;j++){env+=(on*1.2-env)*k;if(env>1)env=1;let l=0,r=0;
+   for(let i=0;i<5;i++){const d=MIN(.45,D[i]*(1+fm*y));let t=ph[i]+d;if(t>=1)t-=1;ph[i]=t;let w=2*t-1-blep(t,d);
+    if(wk){let h=t+width;if(h>=1)h-=1;w=(w-wk*(2*h-1-blep(h,d)))*norm}
+    y=w;G[i]+=dG[i];w*=G[i];l+=w*(1-PAN[i]);r+=w*PAN[i]}
+   L[j]=l*env*amp;Q[j]=r*env*amp}
+  s.e=env;s.y=y;warm(L,n,s.w,0,.35,sr);warm(Q,n,s.w,1,.35,sr)
+ },
+ Papa(e,x,n){
+  const{p,st:s,L,R:Q}=x,{sr,g,nt}=e,hold=p[8]>.5;
+  if(g&&!s.g){s.a=1;s.pan=.5+rnd()*.35}s.g=g;if(g)s.n=e.ns[0];
+  if(!hold&&!s.a&&s.e<1e-5){s.e=0;s.w.fill(0);mute(x);return}
+  const base=40*64**p[0]*(1-e.rail)*(nt?2**((s.n-48)/12):1)/sr,ci=.2*1000**p[1]/sr,fm=p[2]*.95,am=p[3],noise=p[4],snh=p[5]*2;
+  const up=1/(.0015*sr),dec=EX(-1/((.01+p[6]*p[6]*1.5)*sr)),ka=1-EX(-1/(.05*sr)),level=p[7]*.22*(nt?.l??1),soft=1-EX(-1/(.0006*sr)),lp=1-EX(-40000/sr),pan=s.pan;
+  let{ph,c,r,sm,f,e:env,a}=s,step=2**(r*snh);
+  for(let i=0;i<n;i++){c+=ci;if(c>=1){c-=1;r=rnd();step=2**(r*snh)}
+   sm+=((c<.5?1:-1)-sm)*soft; // Smooth the square clock to avoid clicks in AM.
+   const d=MIN(.45,base*step*(1+fm*sm));ph+=d;if(ph>=1)ph-=1;
+   let y=(ph<.5?1:-1)+blep(ph,d)-blep((ph<.5?ph+.5:ph+.5-1),d);if(noise)y+=(rnd()-y)*noise;f+=(y*(1-am*(.5-.5*sm))-f)*lp;
+   if(hold){env+=(1-env)*ka;a=0}else if(a){env+=up;if(env>=1){env=1;a=0}}else env*=dec;
+   const v=f*env*level;L[i]=v*(1-pan)*2;Q[i]=v*pan*2}
+  s.ph=ph;s.c=c;s.r=r;s.sm=sm;s.f=f+Z-Z;s.e=env;s.a=a;warm(L,n,s.w,0,.3,sr);warm(Q,n,s.w,1,.3,sr)
+ },
+ // Two-pole Polivoks-style SVF with saturating integrator and self-oscillation.
+ Polivoks(e,x,n){
+  const{p,st:s}=x,{sr}=e,z=s.z,k=2-p[1]*2.07,drive=1+p[2]*p[2]*10,off=TH(.15),norm=1/Math.sqrt(drive),band=p[4]>.5;
+  for(let c=0;c<2;c++){const v=c?e.ir:e.il,y=c?x.R:x.L,o=c*2,to=Math.tan(Math.PI*MIN(30*2**(p[0]*9+(c?.6:-.6)*p[3]),sr*.17)/sr),start=s.f[c]<0?to:s.f[c],df=(to-start)/n;s.f[c]=to;
+   const cv=e.fast?sweepCut(e,n,sr,(c?.6:-.6)*p[3],.17,start):null;
+   if(cv)s.f[c]=cv[n-1];
+   let a=z[o],b=z[o+1],f=start;
+   for(let i=0;i<n;i++){f=cv?cv[i]:f+df;const u=TH(v[i]*drive+.15)-off+(Math.random()-.5)*1e-4,hp=(u-(k+f)*a-b)/(1+k*f+f*f),v1=f*hp,bp=v1+a,v2=f*bp,lp=v2+b;
+    a=TH((bp+v1)*.5)*2;b=lp+v2;y[i]=(band?bp*.7:lp)*norm}
+   z[o]=a+Z-Z;z[o+1]=b+Z-Z}
+ },
+ Filter(e,x,n){
+  const{p,st:s}=x,{sr,g}=e;if(g&&!s.g)s.e=1;s.g=g;s.e*=EX(-n/(.18*sr));if(s.e<1e-6)s.e=0;
+  s.dr=s.dr*.999+rnd()*.0003; // Component tolerances introduce slow drift and a small stereo offset.
+  const to=Math.tan(Math.PI*MIN(30*2**(p[0]*9+s.e*p[3]*5),sr*.22)*(1+s.dr)/sr),start=s.f<0?to:s.f,df=(to-start)/n;s.f=to;
+  const cv=e.fast?sweepCut(e,n,sr,s.e*p[3]*5,.22,start):null;
+  if(cv)s.f=cv[n-1];
+  // Nonlinear zero-delay transistor ladder (mystran method).
+  const q=p[1]*4.3,dv=.6+p[2]*p[2]*6,norm=1.2/Math.sqrt(MAX(1,dv)),drive=dv*(1+q*.25),hi=p[4]>.5,z=s.z;
+  for(let c=0;c<2;c++){const v=c?e.ir:e.il,y=c?x.R:x.L,o=c*5,m=c?1.006:.994;let f=start*m,z0=z[o],z1=z[o+1],z2=z[o+2],z3=z[o+3],z4=z[o+4];
+   for(let i=0;i<n;i++){f=cv?cv[i]*m:f+df*m;const inp=v[i]*drive+(Math.random()-.5)*4e-5,x0=(inp+z4)*.5;z4=inp; // Thermal noise seeds self-oscillation.
+    const t0=tx(x0-q*z3),t1=tx(z0),t2=tx(z1),t3=tx(z2),t4=tx(z3),a=1/(1+f*t1),bb=1/(1+f*t2),d=1/(1+f*t3),g4=1/(1+f*t4),
+     f3=f*t3*g4,f2=f*t2*d*f3,f1=f*t1*bb*f2,f0=f*t0*a*f1,y3=(g4*z3+f3*d*z2+f2*bb*z1+f1*a*z0+f0*x0)/(1+q*f0),
+     u=t0*(x0-q*y3),y0=t1*a*(z0+f*u),y1=t2*bb*(z1+f*y0),y2=t3*d*(z2+f*y1);
+    z0+=2*f*(u-y0);z1+=2*f*(y0-y1);z2+=2*f*(y1-y2);z3+=2*f*(y2-t4*y3);
+    y[i]=(hi?u-4*y0+6*y1-4*y2+y3:y3)*norm}
+   z[o]=z0+Z-Z;z[o+1]=z1+Z-Z;z[o+2]=z2+Z-Z;z[o+3]=z3+Z-Z;z[o+4]=z4+Z-Z}
+ },
+ // TPT state-variable filter. Solve both integrators at the current sample.
+ SEM(e,x,n){
+  const {p,st:s}=x,sr=e.sr*2,N=n*2,z=s.z,k=.105+1.895*(1-p[1])**2,
+   drive=1+4*p[2]*p[2],gain=1/Math.sqrt(drive),bias=soft(.065),
+   lpMix=MIN(1,2-2*p[4]),hpMix=MIN(1,2*p[4]),band=p[5]>.5?1:0,slew=1-EX(-3300/sr);
+  if(s.band<0)s.band=band;
+  for(let c=0;c<2;c++){
+   const h=s.h[c],buf=h.up(c?e.ir:e.il,n),o=c*4,oct=(c?1:-1)*p[3]*.28,
+    to=Math.tan(Math.PI*MIN(30*2**(p[0]*9+oct),sr*.16)/sr);
+   let a=z[o],b=z[o+1],f=z[o+2]||to,m=s.band,prev=z[o+2]?z[o+3]:.065,area=Math.sqrt(1+prev*prev);
+   const cv=e.fast?sweepCut(e,n,sr,oct,.16,f):null;
+   for(let j=0;j<N;j++){
+    f=cv?cv[j]:f+(to-f)*slew;m+=(band-m)*slew;
+    const raw=buf[j]*drive+.065,S=Math.sqrt(1+raw*raw),u=(raw+prev)/(S+area)-bias;
+    prev=raw;area=S;
+    // One Newton step for OTA loss proportional to bp - soft(bp).
+    const D=1+f*(k+f),base=(a+f*(u-b))/D,r=1/Math.sqrt(1+base*base),
+     bp=base-.72*f*base*(1-r)/(D+.72*f*(1-r*r*r)),lp=b+f*bp,
+     hp=u-lp-k*bp-.72*(bp-soft(bp));
+    a=2*bp-a;b=2*lp-b;
+    buf[j]=((lp*lpMix+hp*hpMix)*(1-m)+bp*m)*gain
+   }
+   z[o]=a+Z-Z;z[o+1]=b+Z-Z;z[o+2]=f;z[o+3]=prev;
+   if(c)s.band=m;h.down(c?x.R:x.L,n)
+  }
+ },
+ ZDF(e,x,n){
+  const {p,st:s}=x,sr=e.sr*2,N=n*2,q=p[1]*4.24,drive=1+4*p[2]*p[2],gain=1/Math.sqrt(drive),
+   comp=1+p[4]*q*.55,mode=p[5]>.5?1:0,slew=1-EX(-1800/sr),bias=soft(.09),z=s.z,fb=p[6],lo=fb?1-EX(-145/sr):0,hi=fb?1-EX(-54000/sr):0;
+  if(s.q<0){s.q=q;s.m=mode}
+  for(let c=0;c<2;c++){
+   const h=s.h[c],buf=h.up(c?e.ir:e.il,n),o=c*7,f=MIN(30*2**(p[0]*9+(c?1:-1)*p[3]*.28),sr*.16),
+    g=Math.tan(Math.PI*f/sr),target=g/(1+g);
+   let a=z[o],b=z[o+1],d=z[o+2],r=z[o+3],G=z[o+4]||target,k=s.q,m=s.m,prev=z[o+6]?z[o+5]:.09,area=z[o+6]||Math.sqrt(1+.09*.09);
+   const cv=e.fast?sweepCut(e,n,sr,(c?1:-1)*p[3]*.28,.16,G,true):null;
+   let dc=0,ret=0;
+   if(fb){dc=s.loop[2*c];ret=s.loop[2*c+1]}
+   for(let j=0;j<N;j++){
+    G=cv?cv[j]:G+(target-G)*slew;k+=(q-k)*slew;m+=(mode-m)*slew;
+    // Rationalize the difference of sqrt(1+x²) for stable first-order ADAA.
+    const raw=buf[j]*drive+.09+(fb?fb*.83*soft(ret):0),S=Math.sqrt(1+raw*raw),
+     u=((raw+prev)/(S+area)-bias)*comp,H=1-G,A=H*a,B=H*b,D=H*d,F=H*r;
+    prev=raw;area=S;
+    // One Newton correction for y4 = F4(u - k·sat(y4)) using the full ladder derivative.
+    const t=soft(r),v=soft(u-k*t),h1=A+G*v,w=soft(h1),h2=B+G*w,y=soft(h2),h3=D+G*y,z3=soft(h3),
+     T=G*G,der=(1-t*t)*(1-v*v)*(1-w*w)*(1-y*y)*(1-z3*z3),
+     y4=r+(F+G*z3-r)/(1+k*T*T*der*Math.sqrt(der)),
+     y1=A+G*soft(u-k*soft(y4)),dw=1-w*w,dy=1-y*y,
+     y2=h2+G*dw*Math.sqrt(dw)*(y1-h1),y3=h3+G*dy*Math.sqrt(dy)*(y2-h2);
+    a=2*y1-a;b=2*y2-b;d=2*y3-d;r=2*y4-r;
+    const out=y4+(y2-y4)*m;
+    // AC-coupled external return, one oversampled sample, independent of resonance.
+    if(fb){dc+=lo*(out-dc);ret+=hi*(out-dc-ret)}
+    buf[j]=out*gain
+   }
+   z[o]=a+Z-Z;z[o+1]=b+Z-Z;z[o+2]=d+Z-Z;z[o+3]=r+Z-Z;z[o+4]=G;z[o+5]=prev;z[o+6]=area;s.loop[2*c]=dc;s.loop[2*c+1]=ret;
+   if(c){s.q=k;s.m=m}h.down(c?x.R:x.L,n)
+  }
+ },
+ Dist(e,x,n){
+  const{p,st:s}=x,d=1+p[0]*30,a=.05+p[1]*p[1]*.9,mix=p[2],off=TH(.2),g=1/Math.sqrt(d);
+  for(let c=0;c<2;c++){const h=s.h[c],b=h.up(c?e.ir:e.il,n);let f=s.f[c];
+   for(let i=0;i<2*n;i++){const v=b[i];f+=((TH(v*d+.2)-off)*g-f)*a;b[i]=v+(f-v)*mix}
+   s.f[c]=f+Z-Z;h.down(c?x.R:x.L,n)}
+ },
+ // Match the dry path to 192 kHz first-order ADAA to prevent comb filtering.
+ Saturator(e,x,n){
+  const{p,st:s}=x,{sr,il,ir}=e,z=s.z,w=2*sr,want=R(p[0]*3),step=n/(sr*.005);
+  // Fade through dry while switching transfer curves.
+  let reset=s.ty<0;if(reset)s.ty=want;else if(want!=s.ty){s.fade=MAX(0,s.fade-step);if(!s.fade){s.ty=want;reset=true}}else s.fade=MIN(1,s.fade+step);
+  const ty=s.ty,[f,F]=SAT[ty],tape=ty==1,g1=32**p[1];
+  let peak=0;for(let i=0;i<n;i++)peak=MAX(peak,Math.abs(il[i]),Math.abs(ir[i]));
+  s.env+=(MIN(1,peak*g1)-s.env)*(1-EX(-n/(.03*sr)));
+  const b1=SAT_BIAS[ty]+(ty==0?.25*s.env:0),off1=f(b1),c1=satGain(ty,g1,b1),m1=p[3]*s.fade,o1=16**(p[4]-.5);
+  if(reset){s.b=b1;s.off=off1;s.c=c1;z.fill(0);z[0]=z[8]=b1;z[1]=z[9]=F(b1)}
+  if(s.g<0){s.g=g1;s.m=m1;s.o=o1}
+  const N=2*n,dg=(g1-s.g)/N,db=(b1-s.b)/N,doff=(off1-s.off)/N,dc=(c1-s.c)/N,dm=(m1-s.m)/N,d_o=(o1-s.o)/N;
+  const ke=1-EX(-6.283*3000/w),kh=1-EX(-6.283*110/w),kl=1-EX(-6.283*35/w),kd=6.283*8/w,kt=1-EX(-6.283*800/w),lo=10**((.5-p[2])*.6),hi=10**((p[2]-.5)*.6);
+  for(let c=0;c<2;c++){const h=s.h[c],buf=h.up(c?ir:il,n),o=c*8;
+   let u1=z[o],F1=z[o+1],pre=z[o+2],de=z[o+3],bh=z[o+4],bl=z[o+5],d0=z[o+6],tl=z[o+7],v1=z[16+c],g=s.g,b=s.b,of=s.off,k=s.c,m=s.m,out=s.o;
+   for(let i=0;i<N;i++){g+=dg;b+=db;of+=doff;k+=dc;m+=dm;out+=d_o;const v=buf[i];let a=v;
+    if(tape){pre+=(v-pre)*ke;a=2*v-pre} // Tape pre-emphasis drives highs harder before complementary de-emphasis.
+    const u=a*g+b,Fu=ty<2?SOFT[1](u):ty==2?SAT[2][1](u):SAT[3][1](u),du=u-u1;
+    const mid=(u+u1)*.5;
+    let y=((du>1e-4||du<-1e-4?(Fu-F1)/du:ty<2?soft(mid):ty==2?SAT[2][0](mid):SAT[3][0](mid))-of)*k;u1=u;F1=Fu;
+    if(tape){y=(y+(1-ke)*de)/(2-ke);de+=(y-de)*ke;bh+=(y-bh)*kh;bl+=(y-bl)*kl;y+=(bh-bl)*.3} // head bump
+    y-=d0;d0+=y*kd;tl+=(y-tl)*kt;y=tl*lo+(y-tl)*hi;
+    const dry=(v+v1)*.5;v1=v;buf[i]=(dry+(y-dry)*m)*out}
+   h.down(c?x.R:x.L,n);
+   z[o]=u1;z[o+1]=F1;z[o+2]=pre+Z-Z;z[o+3]=de+Z-Z;z[o+4]=bh+Z-Z;z[o+5]=bl+Z-Z;z[o+6]=d0+Z-Z;z[o+7]=tl+Z-Z;z[16+c]=v1}
+  s.g=g1;s.b=b1;s.off=off1;s.c=c1;s.m=m1;s.o=o1
+ },
+ // Relative envelope differences track transients. A 12 ms hold prevents bass ripple.
+ TransientShaper(e,x,n){
+  const{p,st:s,L,R:Q}=x,{sr,il,ir}=e,atk=p[0]*2-1,sus=p[1]*2-1,rise=1-EX(-1/((.004+p[2]*p[2]*.1)*sr)),rel=EX(-1/(.05*sr)),tail=EX(-1/(.35*sr)),sm=1-EX(-1/(.0007*sr)),H=sr*.012|0,o1=16**(p[3]-.5);
+  let{pk,hold,lag,long,g}=s,o=s.o<0?o1:s.o;const d=(o1-o)/n;s.o=o1;
+  for(let k=0;k<n;k++){const al=il[k],ar=ir[k],a=MAX(Math.abs(al),Math.abs(ar));
+   if(a>=pk){pk=a;hold=H}else if(hold)hold--;else pk*=rel;
+   if(pk<lag)lag=pk;else lag+=(pk-lag)*rise;
+   long=MAX(pk,long*tail);
+   const t=atk*(pk-lag)/(pk+.003),u=sus*(long-pk)/(long+.003);
+   g+=((t>0?1+3*t:1/(1-3*t))*(u>0?1+3*u:1/(1-3*u))-g)*sm;o+=d;L[k]=al*g*o;Q[k]=ar*g*o}
+  s.pk=pk+Z-Z;s.hold=hold;s.lag=lag+Z-Z;s.long=long+Z-Z;s.g=g;s.e=g
+ },
+ EQ(e,x,n){
+  const{p,st:s}=x,{sr}=e,G=s.g??=Float64Array.of(p[0]*2,p[1]*2,p[2]*2),low=1-EX(-1570/sr),high=1-EX(-18850/sr),sm=1-EX(-n/(.015*sr));
+  const a0=G[0],a1=G[1],a2=G[2];for(let j=0;j<3;j++)G[j]+=(p[j]*2-G[j])*sm;
+  const d0=(G[0]-a0)/n,d1=(G[1]-a1)/n,d2=(G[2]-a2)/n;
+  for(let c=0;c<2;c++){const v=c?e.ir:e.il,y=c?x.R:x.L;let l=s.l[c],h=s.h[c],g0=a0,g1=a1,g2=a2;
+   for(let i=0;i<n;i++){const u=v[i];l+=(u-l)*low;h+=(u-h)*high;g0+=d0;g1+=d1;g2+=d2;y[i]=l*g0+(h-l)*g1+(u-h)*g2}
+   s.l[c]=l+Z-Z;s.h[c]=h+Z-Z}
+ },
+ Echo(e,x,n){
+  const{p,st:s,L,R:Q}=x,{sr,il,ir}=e,{N}=s,[A,B]=s.d;
+  const target=p[1]>.5?ECHO_DIV[R(p[0]*10)]*60/e.bpm/4*sr:echoSamples(p[0]);
+  s.t=s.t<0?target:target+(s.t-target)*EX(-n/(.035*sr));
+  const ph=(e.t+n)*.23/sr,depth=p[5]*sr*.002,e0=MIN(N-2,MAX(1,s.t+sn(ph)*depth)),e1=MIN(N-2,MAX(1,s.t+sn(ph+.25)*depth));
+  let d0=s.d0<0?e0:s.d0,d1=s.d1<0?e1:s.d1,i=s.i;const s0=(e0-d0)/n,s1=(e1-d1)/n;s.d0=e0;s.d1=e1;
+  const lc=1-EX(-6.283*20*100**p[3]/sr),hc=1-EX(-6.283*500*36**p[4]/sr),fb=.94*p[2],cross=p[6];wetDry(s,p[7],n);const{w1,y1,dw,dd}=s;
+  let wet=s.wet,dry=s.dry,h0=s.hp[0],h1=s.hp[1],l0=s.lp[0],l1=s.lp[1];
+  for(let k=0;k<n;k++){if(++i==N)i=0;d0+=s0;d1+=s1;wet+=dw;dry+=dd;
+   const l=readDelay(A,i,N,d0),r=readDelay(B,i,N,d1),al=il[k],ar=ir[k];
+   h0+=(l-h0)*lc;h1+=(r-h1)*lc;l0+=(l-h0-l0)*hc;l1+=(r-h1-l1)*hc;
+   A[i]=TH(al+(l0*(1-cross)+l1*cross)*fb)+Z-Z;B[i]=TH(ar+(l1*(1-cross)+l0*cross)*fb)+Z-Z;
+   L[k]=al*dry+l*wet;Q[k]=ar*dry+r*wet}
+  s.i=i;s.wet=w1;s.dry=y1;s.hp[0]=h0+Z-Z;s.hp[1]=h1+Z-Z;s.lp[0]=l0+Z-Z;s.lp[1]=l1+Z-Z
+ },
+ Chorus(e,x,n){
+  const{p,st:s,L,R:Q}=x,{sr,il,ir}=e,{N}=s,[A,B]=s.d;
+  // Accumulated phase keeps delay continuous when rate changes.
+  s.ph=(s.ph+(.08+p[0]*p[0]*4)*n/sr)%1;const depth=p[1]*sr*.012,base=sr*.012,e0=base+depth*(.5+.5*sn(s.ph-p[2]*.25)),e1=base+depth*(.5+.5*sn(s.ph+p[2]*.25));
+  let d0=s.d0<0?e0:s.d0,d1=s.d1<0?e1:s.d1,i=s.i;const s0=(e0-d0)/n,s1=(e1-d1)/n;s.d0=e0;s.d1=e1;
+  wetDry(s,p[3],n);const{w1,y1,dw,dd}=s;let wet=s.wet,dry=s.dry;
+  for(let k=0;k<n;k++){if(++i==N)i=0;d0+=s0;d1+=s1;wet+=dw;dry+=dd;const al=il[k],ar=ir[k];A[i]=al;B[i]=ar;
+   L[k]=al*dry+readDelay(A,i,N,d0)*wet;Q[k]=ar*dry+readDelay(B,i,N,d1)*wet}
+  s.i=i;s.wet=w1;s.dry=y1
+ },
+ Flanger(e,x,n){
+  const{p,st:s,L,R:Q}=x,{sr,il,ir}=e,{N}=s,[A,B]=s.d;
+  s.ph=(s.ph+(.08+p[0]*p[0]*4)*n/sr)%1;const e0=sr*(.001+p[1]*.006*(.5+.5*sn(s.ph)));
+  let d0=s.d0<0?e0:s.d0,i=s.i;const s0=(e0-d0)/n,fb=p[2]*.82;s.d0=e0;
+  wetDry(s,p[3],n);const{w1,y1,dw,dd}=s;let wet=s.wet,dry=s.dry;
+  for(let k=0;k<n;k++){if(++i==N)i=0;d0+=s0;wet+=dw;dry+=dd;const al=il[k],ar=ir[k],l=readDelay(A,i,N,d0),r=readDelay(B,i,N,d0);
+   A[i]=TH(al+l*fb)+Z-Z;B[i]=TH(ar+r*fb)+Z-Z;L[k]=al*dry+l*wet;Q[k]=ar*dry+r*wet}
+  s.i=i;s.wet=w1;s.dry=y1
+ },
+ Phaser(e,x,n){
+  const{p,st:s}=x,{sr}=e,z=s.z;s.ph=(s.ph+(.05+p[0]*p[0]*4)*n/sr)%1;
+  const t=Math.tan(Math.PI*MIN(sr*.4,60*2**(p[1]*5)*(.2+1.8*(.5+.5*sn(s.ph))))/sr),to=(1-t)/(1+t),start=s.a<-1?to:s.a,da=(to-start)/n;s.a=to;
+  wetDry(s,p[3],n);const{w1,y1,dw,dd}=s,fb=p[2]*.78;
+  for(let c=0;c<2;c++){const v=c?e.ir:e.il,y=c?x.R:x.L,o=c*6;let a=start,wet=s.wet,dry=s.dry,f=s.f[c];
+   for(let k=0;k<n;k++){a+=da;wet+=dw;dry+=dd;let u=v[k]+f*fb;for(let j=o;j<o+6;j++){const q=z[j]-a*u;z[j]=u+a*q;u=q}f=u;y[k]=v[k]*dry+u*wet}
+   s.f[c]=f+Z-Z;for(let j=o;j<o+6;j++)z[j]=z[j]+Z-Z}
+  s.wet=w1;s.dry=y1
+ },
+ Delay(e,x,n){
+  const s=x.st,ty=R(x.p[3]*3),a=x.p[4];
+  if(s.ty<0)s.ty=ty;
+  if(s.ty!=ty&&!s.fade){
+   s.ty=ty;s.mem.fill(0);s.f.fill(0);s.motor=s.x=s.lag=s.age=0;s.changed=true
+  }
+  if(!a&&s.motor&&Math.abs(s.motor-s.lag)>.01){
+   s.old=s.motor;s.motor=s.lag;s.x=1
+  }
+  if(s.ty||a||s.changed||s.x>0&&!Number.isInteger(s.old))colourDelay(e,x,n);
+  else K.plainDelay(e,x,n);
+  if(s.ty!=ty||s.fade<1)fadeType(e,x,n,ty)
+ },
+ plainDelay(e,x,n){
+  const{p,st:s,L,R:Q}=x,{sr,il,ir}=e,{N}=s,[A,B]=s.d;
+  const lag=MIN(N-1,Math.floor((1+R(p[0]*7))*15/e.bpm*sr));if(!s.lag)s.lag=lag;
+  if(lag!=s.lag&&s.x<=0){s.old=s.lag;s.lag=lag;s.x=1} // Crossfade time changes to avoid clicks.
+  const step=1/(.02*sr),fb=p[1]*.95,mix=p[2],k1=.35;let i=s.i,f0=s.f[0],f1=s.f[1],xf=s.x;
+  for(let k=0;k<n;k++){if(++i==N)i=0;let j=i-s.lag;if(j<0)j+=N;let l=A[j],r=B[j];
+   if(xf>0){let q=i-s.old;if(q<0)q+=N;l+=(A[q]-l)*xf;r+=(B[q]-r)*xf;xf-=step}
+   f0+=(l-f0)*k1;f1+=(r-f1)*k1;const al=il[k],ar=ir[k];A[i]=TH((al+ar)*.5+f1*fb)+Z-Z;B[i]=f0*fb+Z-Z;L[k]=al+l*mix;Q[k]=ar+r*mix}
+  s.i=i;s.f[0]=f0+Z-Z;s.f[1]=f1+Z-Z;s.x=xf;s.motor=s.lag
+ },
+ Reverb(e,x,n){
+  const s=x.st,ty=R(x.p[3]*5);
+  if(s.ty<0)s.ty=ty;
+  if(s.ty!=ty&&!s.fade){
+   s.ty=ty;s.lp.fill(0);s.drift.fill(0);
+   if(!ty){for(const b of s.d)b.fill(0)}
+   else if(ty<4)s.tank.reset();else s.conv.reset()
+  }
+  if(!s.ty){
+   if(x.p[4])driftReverb(e,x,n);else K.plainReverb(e,x,n)
+  }else if(s.ty<4)s.tank.run(e,x,n);
+  else s.conv.run(e,x,n);
+  if(s.ty!=ty||s.fade<1)fadeType(e,x,n,ty)
+ },
+ plainReverb(e,x,n){
+  const{p,st:s,L,R:Q}=x,{il,ir}=e,{d,i,lp}=s,c=.8-p[1]*.7,fb=.7+p[0]*.28,mix=p[2];
+  const d0=d[0],n0=d0.length;let i0=i[0],l0=lp[0];const d1=d[1],n1=d1.length;let i1=i[1],l1=lp[1];const d2=d[2],n2=d2.length;let i2=i[2],l2=lp[2];const d3=d[3],n3=d3.length;let i3=i[3],l3=lp[3];const d4=d[4],n4=d4.length;let i4=i[4],l4=lp[4];const d5=d[5],n5=d5.length;let i5=i[5],l5=lp[5];const d6=d[6],n6=d6.length;let i6=i[6],l6=lp[6];const d7=d[7],n7=d7.length;let i7=i[7],l7=lp[7];
+  for(let k=0;k<n;k++){const al=il[k],ar=ir[k];
+   l0+=(d0[i0]-l0)*c;l1+=(d1[i1]-l1)*c;l2+=(d2[i2]-l2)*c;l3+=(d3[i3]-l3)*c;l4+=(d4[i4]-l4)*c;l5+=(d5[i5]-l5)*c;l6+=(d6[i6]-l6)*c;l7+=(d7[i7]-l7)*c;const m=l0*.25+l1*.25+l2*.25+l3*.25+l4*.25+l5*.25+l6*.25+l7*.25;
+   d0[i0]=(l0-m)*fb+al*.5+Z-Z;if(++i0==n0)i0=0;d1[i1]=(l1-m)*fb+ar*.5+Z-Z;if(++i1==n1)i1=0;d2[i2]=(l2-m)*fb+al*.5+Z-Z;if(++i2==n2)i2=0;d3[i3]=(l3-m)*fb+ar*.5+Z-Z;if(++i3==n3)i3=0;d4[i4]=(l4-m)*fb+al*.5+Z-Z;if(++i4==n4)i4=0;d5[i5]=(l5-m)*fb+ar*.5+Z-Z;if(++i5==n5)i5=0;d6[i6]=(l6-m)*fb+al*.5+Z-Z;if(++i6==n6)i6=0;d7[i7]=(l7-m)*fb+ar*.5+Z-Z;if(++i7==n7)i7=0;
+   L[k]=al+((l0-l2+l4-l6)*.6-al)*mix;Q[k]=ar+((l1-l3+l5-l7)*.6-ar)*mix}
+  i[0]=i0;lp[0]=l0;i[1]=i1;lp[1]=l1;i[2]=i2;lp[2]=l2;i[3]=i3;lp[3]=l3;i[4]=i4;lp[4]=l4;i[5]=i5;lp[5]=l5;i[6]=i6;lp[6]=l6;i[7]=i7;lp[7]=l7;
+ },
+ Shimmer(e,x,n){
+  const{p,st:s,L,R:Q}=x,{sr,il,ir}=e,{d,i,lp,g,b}=s;
+  const d0=d[0],n0=d0.length,g0=g[0];let i0=i[0],l0=lp[0];const d1=d[1],n1=d1.length,g1=g[1];let i1=i[1],l1=lp[1];const d2=d[2],n2=d2.length,g2=g[2];let i2=i[2],l2=lp[2];const d3=d[3],n3=d3.length,g3=g[3];let i3=i[3],l3=lp[3];const d4=d[4],n4=d4.length,g4=g[4];let i4=i[4],l4=lp[4];const d5=d[5],n5=d5.length,g5=g[5];let i5=i[5],l5=lp[5];const d6=d[6],n6=d6.length,g6=g[6];let i6=i[6],l6=lp[6];const d7=d[7],n7=d7.length,g7=g[7];let i7=i[7],l7=lp[7];
+  if(s.rk!==p[0]){s.rk=p[0];const rt=40**p[0];for(let j=0;j<8;j++)g[j]=10**(-3*d[j].length/(rt*sr))}
+  const damp=.9-p[1]*.75,gin=Math.sqrt(1-g[3]**2);wetDry(s,p[4],n);const{w1,y1,dw,dd}=s,B=b.length,W=sr*.09,up=p[2]*1.2,dp=p[3]*sr*.001;
+  const h0=e.t*.11/sr%1,h1=e.t*.18/sr%1,h2=e.t*.25/sr%1,h3=e.t*.32/sr%1;
+  const m0=d[0].length-1-dp*(2-4*Math.abs(h0-.5)),m1=d[1].length-1-dp*(2-4*Math.abs(h1-.5)),m2=d[2].length-1-dp*(2-4*Math.abs(h2-.5)),m3=d[3].length-1-dp*(2-4*Math.abs(h3-.5));
+  let wet=s.wet,dry=s.dry,wp=s.w,ph=s.ph,sa=s.a,sc=s.c;
+  for(let k=0;k<n;k++){wet+=dw;dry+=dd;
+   l0+=(readDelay(d0,i0,n0,m0)-l0)*damp;l1+=(readDelay(d1,i1,n1,m1)-l1)*damp;l2+=(readDelay(d2,i2,n2,m2)-l2)*damp;l3+=(readDelay(d3,i3,n3,m3)-l3)*damp;l4+=(d4[i4]-l4)*damp;l5+=(d5[i5]-l5)*damp;l6+=(d6[i6]-l6)*damp;l7+=(d7[i7]-l7)*damp;const m=l0*.25+l1*.25+l2*.25+l3*.25+l4*.25+l5*.25+l6*.25+l7*.25;
+   const wl=(l0-l2+l4-l6)*.7,wr=(l1-l3+l5-l7)*.7;
+   // Limit bass and treble buildup in the octave feedback loop.
+   if(++wp==B)wp=0;b[wp]=(wl+wr)*.5;ph+=1-1/W;if(ph>=1)ph-=1;const a=.5-.5*sn(ph+.25);
+   const oct=readDelay(b,wp,B,2+ph*W)*a+readDelay(b,wp,B,2+(ph<.5?ph+.5:ph+.5-1)*W)*(1-a);
+   sa+=(oct-sa)*.3;sc+=(sa-sc)*.015;const fb=TH((sa-sc)*up),al=il[k],ar=ir[k];
+   d0[i0]=(l0-m)*g0+(al+fb)*gin+Z-Z;if(++i0==n0)i0=0;d1[i1]=(l1-m)*g1+(ar+fb)*gin+Z-Z;if(++i1==n1)i1=0;d2[i2]=(l2-m)*g2+(al+fb)*gin+Z-Z;if(++i2==n2)i2=0;d3[i3]=(l3-m)*g3+(ar+fb)*gin+Z-Z;if(++i3==n3)i3=0;d4[i4]=(l4-m)*g4+(al+fb)*gin+Z-Z;if(++i4==n4)i4=0;d5[i5]=(l5-m)*g5+(ar+fb)*gin+Z-Z;if(++i5==n5)i5=0;d6[i6]=(l6-m)*g6+(al+fb)*gin+Z-Z;if(++i6==n6)i6=0;d7[i7]=(l7-m)*g7+(ar+fb)*gin+Z-Z;if(++i7==n7)i7=0;
+   const side=(wl-wr)*(p[5]-.5);L[k]=al*dry+(wl+side)*wet;Q[k]=ar*dry+(wr-side)*wet}
+  i[0]=i0;lp[0]=l0;i[1]=i1;lp[1]=l1;i[2]=i2;lp[2]=l2;i[3]=i3;lp[3]=l3;i[4]=i4;lp[4]=l4;i[5]=i5;lp[5]=l5;i[6]=i6;lp[6]=l6;i[7]=i7;lp[7]=l7;s.w=wp;s.ph=ph;s.a=sa+Z-Z;s.c=sc+Z-Z;s.wet=w1;s.dry=y1
+ },
+ PitchShift(e,x,n){
+  const{p,st:s,L,R:Q}=x,{sr,il,ir}=e,{N}=s,[A,B]=s.d;
+  // Half-grain spacing keeps the two read windows complementary.
+  const ratio=2**((R(p[0]*48)-24+(p[1]-.5)*2)/12),W=sr*(.02+p[2]*.08),step=(1-ratio)/W,mix=p[3];let i=s.i,ph=ratio==1?.5:s.ph;
+  for(let k=0;k<n;k++){if(++i==N)i=0;const al=il[k],ar=ir[k];A[i]=al;B[i]=ar;
+   if(ratio!=1){ph=ph+step+1;if(ph>=1)ph-=1}const h=ph<.5?ph+.5:ph+.5-1,a=.5-.5*sn(ph+.25),d0=2+ph*W,d1=2+h*W;
+   L[k]=al+(readDelay(A,i,N,d0)*a+readDelay(A,i,N,d1)*(1-a)-al)*mix;Q[k]=ar+(readDelay(B,i,N,d0)*a+readDelay(B,i,N,d1)*(1-a)-ar)*mix}
+  s.i=i;s.ph=ph
+ },
+ TimeWarp(e,x,n){
+  const{p,st:s,L,R:Q}=x,{sr,il,ir}=e,{N}=s,[A,B]=s.d,c=x.n.curve;
+  const len=4<<R(p[0]*3),cyc=len*15/e.bpm*sr,scale=p[1]*cyc,fade=(.001+p[3]*.03)*sr,sm=1-EX(-1/((.0005+p[3]*.01)*sr)),dp=e.bpm/15/sr,thr=sr*.002,depth=p[2],mix=p[4];
+  let i=s.i,last=-1,j0=0,j1=0;
+  for(let k=0;k<n;k++){if(++i==N)i=0;A[i]=il[k];B[i]=ir[k];
+   const q=(e.pos+k*dp)/len%1*32,j=q|0,dl=MIN(N-2,curveAt(c[0],j,q-j)*scale);
+   if(j!=last){last=j;j0=jumpAt(c[0],j)*scale>thr;j1=jumpAt(c[0],j+1)*scale>thr}
+   // Fade around known jumps so the old head misses the next attack.
+   let win=1;if(j0)win=MIN(1,(q-j)*cyc/32/fade);if(j1)win=MIN(win,(j+1-q)*cyc/32/fade);
+   if(win>.1&&s.dl>=0&&Math.abs(dl-s.dl)>thr){s.od=s.dl;s.x=1} // Crossfade live curve edits.
+   s.dl=dl;s.x=MAX(0,s.x-1/fade);
+   const vt=1+(curveAt(c[1],j,q-j)-1)*depth;if(s.vol<0)s.vol=vt;s.vol+=(vt-s.vol)*sm;
+   for(let ch=0;ch<2;ch++){const d=ch?B:A,v=ch?ir[k]:il[k];let w=readDelay(d,i,N,dl);if(s.x)w+=(readDelay(d,i,N,s.od)-w)*s.x;(ch?Q:L)[k]=v+(w*s.vol*win-v)*mix}}
+  s.i=i
+ },
+ // Capture from the trigger onwards. Downward pitch keeps reads behind writes.
+ BeatRepeat(e,x,n){
+  const{p,st:s,L,R:Q}=x,{sr,il,ir,pos}=e,{N,z}=s,[A,B]=s.d,S=sr*15/e.bpm,dp=1/S,last=pos+(n-1)*dp;
+  const iv=BR_IV[R(p[1]*6)],off=R(p[2]*15)%iv,gate=BR_GATE[R(p[3]*11)]*S,gi=R(p[4]*12),mode=R(p[12]*2),vol=p[13]*2,hold=p[15]>.5;
+  const slice=()=>{let i=gi;if(p[5]){i=MAX(0,MIN(12,gi+R(rnd()*p[5]*4)));
+    if(!BR_TRIP.includes(gi)&&BR_TRIP.includes(i))i+=i>gi?-1:1} // Keep straight grids out of triplet divisions.
+   s.g=i;s.gi=gi;s.len=BR_GRID[i]*S};
+  const tune=()=>{s.ratio=s.rep?2**(-MIN(48,R(p[7]*24)+p[8]*6*(s.rep-1))/12):1;s.amp=vol*(1-p[14]*.6)**MAX(0,s.rep-1)};
+  // Offset of the first sample to capture in this block.
+  let trig=-1;const k=Math.floor((last-off)/iv),gk=Math.floor(last/BR_GRID[gi]);
+  if(hold){if(!s.held&&gk!==s.gk){trig=MAX(0,MIN(n-1,Math.ceil((gk*BR_GRID[gi]-pos)*S)));s.held=1}}
+  else{if(s.held){s.held=0;s.stop=1}
+   if(k!==s.k&&hash(k*7.13+x.id*.37)<p[0])trig=MAX(0,MIN(n-1,Math.ceil((k*iv+off-pos)*S)))}
+  s.k=k;s.gk=gk;
+  const F=sr*.0015,st=1/(sr*.002),kc=EX(-1/(sr*.001)),f0=s.fm??p[9],df=(p[9]-f0)/n,run=f0||p[9];s.fm=p[9];
+  // Second-order high-pass and low-pass filters span width octaves around freq.
+  const fc=50*360**p[10],half=(.4+p[11]*7.6)/2,gh=Math.tan(Math.PI*MIN(sr*.2,fc*2**-half)/sr),gl=Math.tan(Math.PI*MIN(sr*.22,fc*2**half)/sr),
+   dh=1/(1+1.414*gh+gh*gh),dl=1/(1+1.414*gl+gl*gl);
+  let{dg,wg,c0,c1,l0,l1}=s,fm=f0;
+  for(let q=0;q<n;q++){
+   // Fade the previous slice briefly on interruption or restart.
+   if(q==trig){c0+=l0;c1+=l1;l0=l1=0;wg=mode==2?1:0;s.on=1;s.stop=0;s.t=s.u=s.rep=s.gt=0;s.end=hold?Infinity:gate;slice();tune()}
+   else if(s.on&&(s.stop||s.t>=s.end)){c0+=l0;c1+=l1;l0=l1=0;s.on=0;s.stop=0;wg=0}
+   const al=il[q],ar=ir[q];let w0=0,w1=0,dry=mode==2?0:1;
+   if(s.on){
+    if(s.t<N){A[s.t]=al;B[s.t]=ar}
+    if(s.u>=s.len){s.u-=s.len;s.rep++;if(gi!==s.gi||s.t-s.gt>=BR_REGRID[R(p[6]*4)]*S){s.gt=s.t;slice()}tune()}
+    const play=mode==2||s.rep>0;wg+=MAX(-st,MIN(st,(play?1:0)-wg));
+    if(play&&mode==1)dry=0;
+    if(wg>0){
+     const a=MAX(0,MIN(1,s.u/F,(s.len-s.u)/F,(s.end-s.t)/F)),g=a*a*(3-2*a)*wg*s.amp,r=s.u*s.ratio,i=r|0,f=r-i,j=i+1<N?i+1:i,m=j>s.t?i:j;
+     w0=(A[i]+(A[m]-A[i])*f)*g;w1=(B[i]+(B[m]-B[i])*f)*g}
+    s.t++;s.u++}
+   l0=w0;l1=w1;w0+=c0;w1+=c1;c0*=kc;c1*=kc;
+   if(run){fm+=df;
+    for(let c=0;c<2;c++){const o=c*4,v=c?w1:w0;
+     let hp=(v-(1.414+gh)*z[o]-z[o+1])*dh,a=gh*hp,bp=a+z[o];z[o]=bp+a;let b=gh*bp;z[o+1]+=2*b;
+     const hi=hp;hp=(hi-(1.414+gl)*z[o+2]-z[o+3])*dl;a=gl*hp;bp=a+z[o+2];z[o+2]=bp+a;b=gl*bp;const lp=b+z[o+3];z[o+3]=lp+b;
+     if(c)w1+=(lp-w1)*fm;else w0+=(lp-w0)*fm}
+   }
+   dg+=MAX(-st,MIN(st,dry-dg));L[q]=al*dg+w0;Q[q]=ar*dg+w1}
+  for(let i=0;i<8;i++)z[i]=z[i]+Z-Z;
+  s.dg=dg;s.wg=wg;s.c0=c0+Z-Z;s.c1=c1+Z-Z;s.l0=l0;s.l1=l1;s.e=s.t/S;s.a=s.on
+ },
+ Compressor(e,x,n){
+  const{p,st:s,L,R:Q}=x,{sr,il,ir}=e;let key;for(const c of x.in)if(c.kind=='Follow')key=c; // A Follow input supplies the sidechain.
+  const at=1-EX(-1/(.0001*1000**p[2]*sr)),rl=1-EX(-1/(.01*100**p[3]*sr)),slope=1-1/(1+p[1]*p[1]*19);let env=s.env,g=s.k;
+  for(let k=0;k<n;k++){const al=il[k],ar=ir[k],a=key?Math.abs(key.v):MAX(Math.abs(al),Math.abs(ar));env+=(a-env)*(a>env?at:rl);
+   if(!(s.c++&7)){const gr=MAX(0,20*Math.log10(env+1e-9)-(p[0]*60-60))*slope;s.to=1+(10**((p[4]*24-gr)/20)-1)*p[5];s.e=MIN(1,gr/24)}
+   g+=(s.to-g)*.25;L[k]=al*g;Q[k]=ar*g}
+  s.env=env+Z-Z;s.k=g
+ },
+ Utility(e,x,n){
+  const{p,st:s,L,R:Q}=x,{il,ir}=e,gain=p[0]*2,m1=p[1]*gain,s1=p[2]*gain,onL=p[3]>.5,onR=p[4]>.5;s.m??=m1;s.s??=s1;
+  let m=s.m,q=s.s;const dm=(m1-m)/n,ds=(s1-q)/n;
+  for(let k=0;k<n;k++){m+=dm;q+=ds;const a=(il[k]+ir[k])*m,b=(il[k]-ir[k])*q;L[k]=onL?a+b:0;Q[k]=onR?a-b:0}
+  s.m=m1;s.s=s1
+ },
+ Pan(e,x,n){
+  const{p,st:s,L,R:Q}=x,{il,ir}=e,a=p[0]*Math.PI/2,l1=Math.SQRT2*Math.cos(a),r1=Math.SQRT2*SIN(a);
+  let l=s.l??l1,r=s.r??r1;const dl=(l1-l)/n,dr=(r1-r)/n;
+  for(let k=0;k<n;k++){l+=dl;r+=dr;L[k]=il[k]*l;Q[k]=ir[k]*r}
+  s.l=l1;s.r=r1
+ },
+ Mixer(e,x){x.L.set(e.il);x.R.set(e.ir)},
+ ADSR(e,x,n){
+  const{p,st:s}=x,{sr,g}=e;const c=p[5];s.e??=0;
+  if(g&&!s.g){s.a=1;s.charge=s.e}s.g=g;
+  x.detail=p[6]>.5;if(x.detail)return detailADSR(x,n,sr,g,c);
+  if(c){
+   const rem=(s.charge||0)*c,peak=1-.035*rem,
+    up=(1+.22*rem)/((.001+p[0]*p[0]*4)*sr),dn=1-EX(-(3+1.6*c)/((.005+p[1]*p[1]*4)*sr));
+   if(!g){s.a=0;s.e*=EX(-(3+1.5*c)*n/((.005+p[3]*p[3]*6)*(1+.18*c*s.e)*sr))}
+   else for(let j=0;j<n;j++)if(s.a){
+    s.e+=up*(1+c*(1.12-1.8*s.e));if(s.e>=peak){s.e=peak;s.a=0}
+   }else s.e+=(p[2]-s.e)*dn;
+   x.v=s.e*(p[4]*2-1);return
+  }
+  if(!g){s.a=0;s.e*=EX(-3*n/((.005+p[3]*p[3]*6)*sr))}
+  else{const up=1/((.001+p[0]*p[0]*4)*sr),k=1-EX(-3/((.005+p[1]*p[1]*4)*sr));for(let i=0;i<n;i++)if(s.a){s.e+=up;if(s.e>=1){s.e=1;s.a=0}}else s.e+=(p[2]-s.e)*k}
+  x.v=s.e*(p[4]*2-1)
+ },
+ Follow(e,x,n){
+  const{p,st:s}=x,{sr,il,ir}=e,m=.5+p[2]*5,up=1-EX(-1/((.001+p[0]*p[0]*.5)*sr)),dn=1-EX(-1/((.001+p[1]*p[1]*2)*sr));let v=s.e??0;
+  for(let i=0;i<n;i++){const a=MIN(1,(Math.abs(il[i])+Math.abs(ir[i]))*m);v+=(a-v)*(a>v?up:dn)}
+  s.e=v+Z-Z;x.v=v*(p[3]*2-1)
+ },
+ ReverseMod(e,x){x.v=-(x.in[0]?.v||0)*(x.p[0]*4-2)},
+ Drift(e,x,n){
+  const{p,st:s}=x;s.h=(s.h??1)+.02*2**(p[0]*8)*n/e.sr;if(s.h>=1){s.h%=1;s.a=s.b??0;s.b=rnd()}
+  const h=s.h;x.v=(s.a+(s.b-s.a)*h*h*(3-2*h))*p[1]*.5
+ },
+ LFO(e,x,n){
+  const{p,st:s}=x,h0=s.ph||0,h=s.ph=p[3]>.5?e.pos/[64,32,16,8,4,2,1][R(p[0]*6)]%1:(h0+.02*2**(p[0]*10)*n/e.sr)%1;if(h<h0)s.h=rnd();
+  const w=R(p[2]*3);x.v=(w==0?sn(h):w==1?1-4*Math.abs(h-.5):w==2?(h<.5?1:-1):s.h||0)*p[1]*.5
+ },
+};
+// Order dependencies to avoid adding a block of latency to backward cables.
+const order=nodes=>{const left=new Set(nodes),q=[],free=d=>!left.has(d);
+ while(left.size){let next;for(const x of left)if(x.dep.every(free)){next=x;break}
+  // Break modulation edges first when a cycle cannot be ordered.
+  if(!next)for(const x of left)if(x.in.every(free)&&free(x.b)){next=x;break}
+  next??=left.values().next().value;left.delete(next);q.push(next)}
+ return q};
+const approach=(a,b)=>Math.abs(a-b)<1e-6?b:a+(b-a)*.12;
+// Both DAC channels share a clock independent of note generation.
+function converter(x,n,amount){
+ const z=x.dac;
+ for(let c=0;c<2;c++){
+  const y=c?x.R:x.L,j=4*c;let a=z[j],b=z[j+1],held=z[j+2],prev=z[j+3],seed=x.seed;
+  for(let i=0;i<n;i++){
+   const v=y[i];
+   if(!((i+x.phase)&1)){seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;
+    held=R((v+(prev-v)*(1+seed/2147483648)*.04)*8192)/8192}
+   prev=v;a+=.74*(held-a);b+=.74*(a-b);y[i]+=amount*.085*(b-v)
+  }
+  z[j]=a;z[j+1]=b;z[j+2]=held;z[j+3]=prev;if(c)x.seed=seed
+ }
+ x.phase=(x.phase+n)&1
+}
+function outputStage(e,n){
+ const a=e.circuit,z=e.iron,k=1-EX(-115000/e.sr);
+ for(let c=0;c<2;c++){
+  const y=c?e.mr:e.ml;let bass=z[2*c],lp=z[2*c+1];
+  for(let i=0;i<n;i++){
+   const v=y[i];bass+=(v-bass)*(1000/e.sr);lp+=k*(v-lp);
+   const u=v+.6*bass;
+   y[i]+=a*(.11*(lp-v)+.18*(soft(u+.04)-soft(.04)-u))
+  }
+  z[2*c]=bass+Z-Z;z[2*c+1]=lp+Z-Z
+ }
+}
+class Block{
+ constructor(n,sr){this.id=n.id;this.kind=n.kind;
+  if(n.kind=='FM'||n.kind=='Wavetable'){this.dac=new Float64Array(8);this.seed=(n.id>>>0)%2147483646+1;this.phase=0}
+  this.au=AU.includes(n.kind);this.needsInput=n.kind=='Follow'||this.au&&!INST.includes(n.kind);this.run=K[n.kind];this.st=INIT[n.kind]?.(sr,n.id)??{};
+  this.L=new Float64Array(BL);this.R=new Float64Array(BL);this.p=new Float64Array(16);this.base=new Float64Array(16);this.tg=new Float64Array(16);this.fresh=true;this.note={n:[60],g:0,l:1};this.v=0;this.detail=false;this.paramCount=0;this.mg=-1;this.gains=new Float64Array(16).fill(-1)}
+}
+class PB extends AudioWorkletProcessor{
+ constructor(o){super();this.dec=[new Float64Array(62+BL),new Float64Array(62+BL)];this.dc=new Float64Array(2);this.s=[];this.q=[];this.map=new Map();this.t=0;this.c=0;this.posted=0;this.bpm=112;this.sr=sampleRate*2;
+  this.knots=new Float64Array(BL/8);this.sweep=new Float64Array(BL*2);
+  this.sumL=new Float64Array(BL);this.sumR=new Float64Array(BL);this.zero=new Float64Array(BL);this.ml=new Float64Array(BL);this.mr=new Float64Array(BL);
+  this.sag=this.circuit=this.jitter=this.rail=this.power=0;this.iron=new Float64Array(4);this.clockSeed=48271;this.lastL=this.lastR=0;
+  this.port.onmessage=({data})=>{
+   if(data.type=='sample')this.setSample(data);
+   else if(data.type=='control')this.control(data);
+   else this.load(data)
+  };if(o?.processorOptions)this.load(o.processorOptions)}
+ setSample({id,key,left,right,rate}){const x=this.map.get(id);if(x?.kind=='Sampler'&&x.n.sampleKey==key){x.st.sample={left,right,rate};x.st.sampleKey=key;x.st.count=0;for(const v of x.st.voices)v.active=0}}
+ setMaster(master){this.master=master?.some(v=>v)?master.map(v=>v*2):null}
+ control({id,p,gain,master}){
+  if(master){this.setMaster(master);return}
+  const x=this.map.get(id);if(!x)return;
+  x.n.gain=gain;this.params(x,p)
+ }
+ params(x,p){
+  for(let i=0;i<p.length&&i<16;i++)x.base[i]=p[i];
+  // Keep the high-water mark to finish ramps after loading a shorter legacy array.
+  x.paramCount=MIN(16,MAX(x.paramCount,p.length));
+  x.tg.set(x.base);x.smooth=!x.fresh;
+  if(x.kind=='Reverb'){
+   const ty=R(x.base[3]*5),mod=x.mod.some(m=>m[0]===3);
+   if(mod||ty>0&&ty<4)x.st.tank??=new Tank(this.sr);
+   if(mod||ty>=4)x.st.conv??=new Convolution()
+  }
+  if(x.fresh){x.p.set(x.base);x.fresh=false}
+ }
+ load({nodes,wires,bpm,master}){
+  this.setMaster(master);
+  nodes=nodes.filter(n=>n.kind!='Caption');
+  const old=this.map,by=this.map=new Map();this.bpm=bpm;
+  this.s=nodes.map(n=>{let x=old.get(n.id);if(x?.kind!=n.kind)x=new Block(n,this.sr);by.set(n.id,x);x.n=n;
+   if(n.kind=='Sampler'&&x.st.sampleKey!=n.sampleKey){x.st.sample=null;x.st.sampleKey=n.sampleKey}
+   x.base.fill(.5);if(n.kind=='Steps')x.base.fill(1,8);if(n.kind=='FM')x.base[4]=.35;
+   if(n.kind=='Osc')x.base[10]=x.base[11]=0;if(n.kind=='ADSR')x.base[5]=x.base[6]=0;
+   if(n.kind=='Wavetable')x.base[9]=x.base[10]=0;if(n.kind=='Drum')x.base[4]=0;if(n.kind=='ZDF')x.base[6]=0;
+   if(n.kind=='Delay'||n.kind=='Reverb')x.base[3]=x.base[4]=0;
+   return x});
+  const shape=JSON.stringify([wires,nodes.map(n=>[n.id,n.kind])]),same=shape===this.shape;this.shape=shape;
+  for(const x of this.s){if(x.kind=='Clip')x.notes=[...(x.n.notes||[])].sort((a,b)=>a[2]-b[2]);if(same)continue;const w=wires.filter(w=>w[1]==x.id&&by.has(w[0]));
+   x.in=w.filter(w=>w.length<3).map(w=>by.get(w[0]));// Later modulators lag one block to preserve existing LFO-driven rhythms.
+   x.audio=x.in.filter(c=>c.au);x.midi=x.in.filter(c=>!c.au);
+   x.cutoff=x.kind=='Filter'||x.kind=='Polivoks'||x.kind=='ZDF'||x.kind=='SEM';x.cvLag=0;
+   x.dep=w.filter(w=>!(w[2]>=0)||this.s.indexOf(by.get(w[0]))<this.s.indexOf(x)).map(w=>by.get(w[0]));
+   const mods=w.filter(w=>w[2]>=0);x.mod=[...new Set(mods.map(w=>w[2]))].map(j=>[j,mods.filter(w=>w[2]==j).map(w=>by.get(w[0])),0]);
+   for(const m of x.mod)if(m[0]<16)x.paramCount=MAX(x.paramCount,m[0]+1);
+   x.b=by.get(w.find(w=>w[2]<0)?.[0]);
+   x.master=x.au&&!wires.some(w=>w.length<3&&w[0]==x.id&&by.get(w[1])?.au)}
+  for(const x of this.s)this.params(x,x.n.p);
+  if(!same)this.q=order(this.s);
+ }
+ block(n){
+  const{sumL:il,sumR:ir,ml,mr}=this,pos=(this.t+1)*this.bpm/15/this.sr;this.pos=pos;this.st=Math.floor(pos);this.fr=pos-this.st;ml.fill(0);mr.fill(0);
+  if(this.master||this.sag||this.circuit||this.jitter){
+   const a=this.master;
+   this.sag=approach(this.sag,a?.[0]||0);this.circuit=approach(this.circuit,a?.[1]||0);this.jitter=approach(this.jitter,a?.[2]||0);
+   this.rail=this.sag*MIN(.002,this.power*.004)
+  }
+  for(const x of this.q){
+   const p=x.p,tg=x.tg;this.fast=false;
+   if(x.smooth||x.mod.length||x.cutoff&&this.rail){
+    if(x.cutoff)tg[0]=x.base[0];
+    for(const m of x.mod){
+     const i=m[0],src=m[1];let a=0,detail=false;
+     for(let j=0;j<src.length;j++){a+=src[j].v;if(src[j].detail)detail=true}a/=src.length;
+     if(!i&&x.cutoff&&detail)cutoffCV(this,x,src,n);
+     if(this.circuit){const v=a/(1+.08*a*a);m[2]+=.84*(v-m[2]);a+=this.circuit*(m[2]-a)}
+     tg[i]=MIN(1,MAX(0,x.base[i]+a))
+    }
+    if(this.rail&&x.cutoff)tg[0]=MAX(0,tg[0]-this.rail/6.238);
+    x.smooth=false;
+    if(x.au){
+     if(x.kind=='Delay'||x.kind=='Reverb')p[3]=tg[3];
+     if(x.kind=='Drum')p[4]=tg[4];
+     for(let i=0;i<x.paramCount;i++){
+      if(p[i]===tg[i])continue;
+      const v=p[i]+(tg[i]-p[i])*.25,next=!tg[i]&&v<1e-9?0:v;
+      if(next!==p[i]){p[i]=next;x.smooth=true}
+     }
+     if(x.cutoff&&this.rail)x.smooth=true
+    }else p.set(tg)
+   }
+   let nt;
+   for(const c of x.midi){nt=c.note;if(nt.g)x.hot=1}
+   if(x.needsInput){
+    const src=x.audio;
+    // A single input is read-only. Mix into scratch buffers for fan-in and self-loops.
+    if(!src.length){this.il=this.ir=this.zero}
+    else if(src.length==1&&src[0]!=x&&x.kind!='Mixer'){this.il=src[0].L;this.ir=src[0].R}
+    else{
+     il.fill(0);ir.fill(0);this.il=il;this.ir=ir;
+     for(let i=0;i<src.length;i++){
+      const {L,R:Q}=src[i];let g=1,d=0;
+      if(x.kind=='Mixer'){const to=p[i]*2;g=x.gains[i]<0?to:x.gains[i];d=(to-g)/n;x.gains[i]=to}
+      for(let k=0;k<n;k++){g+=d;il[k]+=L[k]*g;ir[k]+=Q[k]*g}
+     }
+    }
+   }
+   this.nt=nt;this.g=nt?nt.g:0;this.ns=nt?nt.n:C4;if(nt)x.note.l=nt.l;
+   if(this.g)x.held=this.ns;if(x.b?.note.g)x.hot=1;
+   x.run(this,x,n);
+   if(this.jitter&&x.dac)converter(x,n,this.jitter);
+   if(x.master){const to=(x.n.gain??.5)*2,L=x.L,Q=x.R;let g=x.mg<0?to:x.mg;const d=(to-g)/n;x.mg=to;for(let k=0;k<n;k++){g+=d;ml[k]+=L[k]*g;mr[k]+=Q[k]*g}}
+  }
+  this.t+=n;this.c++;
+  if(this.sag){
+   let sum=0;for(let i=0;i<n;i++)sum+=Math.abs(ml[i])+Math.abs(mr[i]);
+   this.power+=(sum/(2*n)-this.power)*(1-EX(-105*n/this.sr))
+  }
+  if(this.circuit)outputStage(this,n);
+  if(this.jitter){
+   // Both output channels share the same sub-sample clock variation.
+   let l=this.lastL,r=this.lastR,z=this.clockSeed;
+   for(let j=0;j<n;j++){
+    z^=z<<13;z^=z>>>17;z^=z<<5;
+    const d=(1+z/2147483648)*.004*this.jitter,u=ml[j],v=mr[j];
+    ml[j]+=d*(l-u);mr[j]+=d*(r-v);l=u;r=v
+   }
+   this.lastL=l;this.lastR=r;this.clockSeed=z
+  }
+  // Asymmetric soft clipping adds even harmonics before DC rejection.
+  const dk=30/this.sr;
+  for(let c=0;c<2;c++){const m=c?mr:ml;let dc=this.dc[c];for(let k=0;k<n;k++){const a=m[k],y=TH(a+.12*a*a/(1+a*a));dc+=(y-dc)*dk;m[k]=y-dc}this.dc[c]=dc+Z-Z}
+ }
+ process(_,[out]){
+  const len=out[0].length;
+  for(let at=0;at<len;at+=BL/2){const n=MIN(BL/2,len-at);this.block(2*n);
+   for(let c=0;c<2;c++){const y=out[c],b=this.dec[c],m=c?this.mr:this.ml;if(!y)continue;
+    b.set(m,62);
+    for(let k=0;k<n;k++){const o=32+2*k;let v=.5*b[o];for(let j=0;j<16;j++)v+=HB[j]*(b[o-2*j-1]+b[o+2*j+1]);y[at+k]=v}
+    b.copyWithin(0,2*n,2*n+62)}}
+  // Send only visible indicators at about 30 Hz to limit worklet garbage collection.
+  if((this.posted+=len)>=sampleRate/32){this.posted=0;const live=[];
+   for(const x of this.s)if(x.mod.length||x.kind=='LFO'||x.kind=='ADSR'||x.kind=='Follow'||x.kind=='Drift'||x.kind=='ReverseMod'||x.kind=='Compressor'||x.kind=='TransientShaper'||x.kind=='Wander'||x.kind=='BeatRepeat'||x.kind=='MidiSwitch')
+    live.push([x.id,[x.v,x.kind=='LFO'?x.st.ph:x.st.e,x.st.a,x.st.g,x.mod.length?x.p:0]]);
+   this.port.postMessage([this.t*this.bpm/15/this.sr,live,this.s.filter(x=>x.hot).map(x=>{x.hot=0;return[x.id,x.kind=='Arp'?[x.held,x.note.n[0]]:1]})])}
+  return true;
+ }
+}
+registerProcessor('pb',PB);

@@ -1,0 +1,42 @@
+<!doctype html><meta charset="utf-8"><title>patchbaY /*VERSION*/</title>
+<!-- Copyright (c) 2026 spbphx. https://github.com/spbphx/patchbaY/blob/main/LICENSE -->
+<style>html,body,#menu,#mixer{overscroll-behavior:none}body{margin:0;overflow:hidden;font:13px "Segoe UI Variable Text","Segoe UI","Avenir Next",system-ui;color:#dde;-webkit-user-select:none;user-select:none}
+input[type=text],textarea{-webkit-user-select:text;user-select:text}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
+button{background:#2d333f;color:#fff;border:0;border-radius:5px;padding:7px 14px;cursor:pointer;font:inherit}
+header{position:fixed;left:8px;top:8px;right:8px;display:flex;flex-wrap:wrap;gap:5px;align-items:center;pointer-events:none}
+header>*{pointer-events:auto}
+header>b,header button,header label,#menu button,#help span{background:#252b37e6;border-radius:999px;padding:3px 11px}
+header>b,header label,header button{display:inline-flex;align-items:center;gap:8px;min-height:28px;box-sizing:border-box}
+header>b,header label{color:#aeb8cc}header output{font-variant-numeric:tabular-nums;min-width:3ch;color:#fff;font-weight:600}
+header input[type=range]{accent-color:#6c9be8;margin:0;width:112px;cursor:pointer}
+header button:first-of-type{color:#79dcd0;font-weight:600;justify-content:center;min-width:82px}
+#menu{position:fixed;z-index:3;display:flex;gap:7px;background:#1c2028fa;border:1px solid #3a4252;padding:10px;border-radius:16px;box-sizing:border-box;max-height:calc(100vh - 8px);max-width:calc(100vw - 8px);overflow:auto;box-shadow:0 10px 24px #0004}
+#menu div{display:flex;flex-direction:column;gap:4px;white-space:nowrap}
+#menu button{text-align:left;color:#dde;line-height:18px}
+#menu b{color:#aeb8cc;font-weight:600;line-height:22px;padding:0 11px}
+#menu button:hover,header button:hover{background:#384355;color:white}
+#menu button:focus-visible,header button:focus-visible{outline:2px solid #6c9be8}
+#menu .patches,#menu .effects{display:block;columns:2;column-gap:7px}#menu .patches button,#menu .effects button{display:block;width:100%;margin-bottom:4px;break-inside:avoid}
+#menu .patches b,#menu .effects b{display:block;column-span:all;margin-bottom:4px}#menu[hidden]{display:none}
+@media (max-width:840px){#menu .effects{columns:1}}
+#mixer{position:fixed;right:8px;top:56px;width:300px;max-height:66vh;overflow:auto;background:#222733f2;border:1px solid #3a4252;border-radius:12px;padding:8px;font:13px "Segoe UI Variable Text","Segoe UI","Avenir Next",system-ui}
+#mixer>button{background:none;padding:2px 4px;font-size:14px;font-weight:600}#mixer>div{margin-top:8px;padding:8px;background:#2b313e;border-radius:9px}#mixer:empty{display:none}
+#mixer .row{display:grid;grid-template-columns:1fr auto;gap:3px 8px;align-items:center}#mixer .row+.row{margin-top:8px}
+#mixer input[type=range]{grid-column:1/-1;width:100%;margin:0;accent-color:var(--c)}#mixer output{font-size:12px;color:#aab4c5;font-variant-numeric:tabular-nums}
+#mixer input[type=text]{min-width:0;background:none;border:0;border-bottom:1px dashed transparent;padding:0;font:600 13px "Segoe UI Variable Text","Segoe UI","Avenir Next",system-ui;color:var(--c);text-overflow:ellipsis}
+#mixer input[type=text]:hover,#mixer input[type=text]:focus{border-bottom-color:#66728c;outline:none}
+#mixer .pin{padding:6px 9px 6px 11px;border-radius:8px;background:color-mix(in srgb,var(--c) 16%,transparent);box-shadow:inset 3px 0 var(--c)}#mixer .pin input[type=text]{color:#fff;font-weight:500}
+#mixer section{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px 6px;margin:12px 0 4px;text-align:center;font-size:12px}
+#mixer section span,#mixer section output{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#mixer section button{display:block;position:relative;width:44px;height:44px;border-radius:50%;margin:4px auto;padding:0;cursor:ns-resize;touch-action:none;background:conic-gradient(from 225deg,#6ca9ff var(--arc),#505b70 0 270deg,transparent 0)}
+#mixer section button:before,#mixer section button:after{content:"";position:absolute;inset:2px;background:#303948;border-radius:50%;border:2px solid #191f29}
+#mixer section button:after{inset:6px 21px 23px;background:white;border:none;border-radius:2px;transform-origin:50% 16px;transform:rotate(calc(var(--arc) - 135deg))}
+#mixer section button:hover:before{background:#404c60}
+#help{position:fixed;left:8px;right:8px;bottom:6px;display:flex;flex-wrap:wrap;justify-content:center;gap:5px;pointer-events:none;font:13px "Segoe UI Variable Text","Segoe UI","Avenir Next",system-ui;color:#aeb8cc}
+#help b{color:#fff;font-weight:600}
+#roll{position:fixed;inset:56px 24px 32px;z-index:2;background:#1c2028;border:1px solid #535e75;border-radius:10px;display:flex;flex-direction:column;overflow:hidden}#roll[hidden]{display:none}#roll>div{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px}#roll canvas{position:static;flex:1 1 0;height:0;min-height:0}</style>
+<canvas></canvas><header><b>v/*VERSION*/</b><button onclick="play(this)">▶ Play</button><button onclick="save()">Save</button><button onclick="document.getElementById('file').click()">Open</button><input id="file" type="file" accept=".json" hidden onchange="openFile(this)"><input id="sampleFile" type="file" accept="audio/*" hidden onchange="loadSample(this)"><label>BPM <input type="range" min="40" max="200" value="96" oninput="patch.bpm=+this.value;this.nextElementSibling.value=this.value;send()"> <output>96</output></label></header>
+<footer id="help"><span><b>Right-click</b> add blocks · delete · pin a slider to Master</span><span><b>Drag</b> move, turn, pan the canvas</span><span><b>Double-click</b> reset, open clip or sample, write a note</span><span data-nav><b>Wheel</b> zoom</span><span><b>Space + drag</b> pan anywhere</span><span><b>Cable</b> click an output, then an input · same again unplugs · right-click drops it</span><span><b>Modulate</b> click an LFO output, then any slider</span><span><b>Right-drag</b> erase</span><span><b>Ctrl / Shift</b> select · <b>Ctrl-drag</b> copy</span><span><b>Ctrl C V Z Y · Del</b></span></footer><div id="menu" hidden></div><div id="mixer"></div><div id="roll" hidden><div><b>Piano roll</b> bars: <button data-b="0">1</button><button data-b="1">2</button><button data-b="2">4</button><button data-b="3">8</button><button onclick="closeRoll()">✕ Close</button><small>Click to add or drag a note, its right edge sets length. Right-drag erases. Scroll pitch · Pinch or Ctrl + wheel to zoom · Swipe or Shift + wheel to pan · Velocity below.</small></div><canvas></canvas></div>
+<script id="engine" type="text/worklet">/*TABLES*//*ENGINE*/</script>
+<script>/*TABLES*//*UI*/</script>

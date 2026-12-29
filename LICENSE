@@ -1,0 +1,48 @@
+patchbaY Source-Available License
+Copyright (c) 2026 spbphx. All rights reserved except as granted below.
+
+1. Running patchbaY
+
+You may download, copy locally, inspect, build and run patchbaY free of
+charge for personal, educational and commercial music production. You may
+keep backup copies and make private changes solely to run patchbaY on
+your own devices. Keep the copyright and license notices with all copies.
+
+2. Music and patches
+
+You may create, perform, publish, distribute and sell your own music,
+recordings and patch files made with patchbaY without asking permission,
+paying royalties or providing attribution. This grant does not cover the
+software itself or third-party material you load into it.
+
+3. Use of the software in other projects
+
+You must obtain the author's prior written permission to incorporate,
+copy, port or adapt any part of the software into another project, whether
+commercial or noncommercial. The same applies to redistributing, selling,
+sublicensing, publicly hosting or publishing the software or modified
+versions of it, including as a plug-in, library or service.
+
+To request permission, contact spbphx through the repository at
+https://github.com/spbphx/patchbaY/issues and describe the intended use.
+
+Nothing in this license limits rights you have under applicable law or
+the rights granted under GitHub's Terms of Service to view and fork a
+public repository on GitHub.
+
+4. Third-party material
+
+The following OpenAIR impulse responses are public domain and are outside
+the restrictions of this license. Source records from Reverb.js follow.
+
+Purnodes Railroad Tunnel
+https://github.com/andigamesandmusic/Reverb.js/blob/main/Library/PurnodesRailroadTunnel.attribution.txt
+
+Saint Lawrence Church, Molenbeek-Wersbeek, Belgium
+https://github.com/andigamesandmusic/Reverb.js/blob/main/Library/SaintLawrenceChurchMolenbeekWersbeekBelgium.attribution.txt
+
+5. Disclaimer
+
+The software is provided as is, without warranties of any kind. To the
+extent permitted by law, the author is not liable for claims or damages
+arising from the software or its use.

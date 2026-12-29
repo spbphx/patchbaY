@@ -1,0 +1,39 @@
+// build.py embeds shared wavetables and saturation curves in both scripts.
+// Each ADAA pair contains a transfer function with unit slope at zero and its integral.
+const SOFT=[u=>u/Math.sqrt(1+u*u),u=>Math.sqrt(1+u*u)];
+const SAT=[SOFT,SOFT, // Biased tube and tape.
+ // Diode uses asymmetric knees at 1.25 and 2.
+ [u=>{const v=u>0?1.25:2,z=u/v;return v*(z>1?.8:z<-1?-.8:z-z*z*z*z*z/5)},u=>{const v=u>0?1.25:2,z=Math.abs(u/v),a=z*z;return v*v*(z<1?a/2-a*a*a/30:.8*z-1/3)}],
+ // Transistor uses a harder upper knee.
+ [u=>{if(u>0){const z=u/1.1,a=z*z;return z<1?1.1*(z-a*a*a*z/7):1.1*6/7}const z=u/1.5;return z>-1?1.5*(z-z*z*z/3):-1},
+  u=>{if(u>0){const z=u/1.1,a=z*z;return 1.21*(z<1?a/2-a*a*a*a/56:6/7*z-.375)}const z=-u/1.5,a=z*z;return 2.25*(z<1?a/2-a*a/12:2/3*z-.25)}]];
+const SAT_NAMES=['Tube','Tape','Diode','TransistorSat'],SAT_BIAS=[.35,0,0,.2];
+// Compensate drive-dependent loudness.
+const satGain=(ty,g,b)=>{const f=SAT[ty][0];let q=0,m=0; // Estimate AC power from four sine samples at amplitude 0.2.
+ for(const a of[.0765,.1848,-.0765,-.1848]){const v=f(a*g+b);q+=v*v;m+=v}return Math.sqrt(.08/(q-m*m/4))*g**-.04};
+// Free Echo time is stored in internal samples for existing patches.
+const echoSamples=v=>8*Math.exp(v*Math.log(750));
+const WT_NAMES=['sine','tri','saw','square','pulse','organ','vox A','vox O','glass','fold','solar'];
+const WT=(()=>{const n=2048,t=new Float32Array(n*WT_NAMES.length),S=Math.sin,E=Math.exp;
+ // Preserve the exact 0.9.4 sine, triangle and saw tables.
+ let a=0,b=0;for(let h=1;h<=24;h++)a+=1/h;for(let h=1;h<=15;h+=2)b+=1/(h*h);
+ for(let i=0;i<n;i++){const ph=i/n*6.283;let saw=0,tri=0;for(let h=1;h<=24;h++)saw+=S(ph*h)/h;for(let h=1;h<=15;h+=2)tri+=S(ph*h)*(h%4==1?1:-1)/(h*h);t[i]=S(ph);t[n+i]=tri/b;t[n*2+i]=saw/a}
+ // Limit spectra to 32 harmonics and match RMS.
+ const make=(k,f)=>{let rms=0,peak=0;for(let i=0;i<n;i++){const v=f(i/n*2*Math.PI);t[k*n+i]=v;rms+=v*v;peak=Math.max(peak,Math.abs(v))}
+  const g=Math.min(.45/Math.sqrt(rms/n),1/peak);for(let i=0;i<n;i++)t[k*n+i]*=g};
+ const add=(k,amp,shift=0)=>{const A=Array.from({length:33},(_,h)=>h?amp(h):0);make(k,x=>{let v=0;for(let h=1;h<=32;h++)if(A[h])v+=A[h]*S(h*x+shift);return v})};
+ const peak=(h,c,w)=>E(-(((h-c)/w)**2));
+ add(3,h=>h%2/h);
+ add(4,h=>S(Math.PI*h*.25)/h,Math.PI/2);
+ add(5,h=>[0,1,.7,.5,.4,0,.25,0,.2][h]||0);
+ add(6,h=>(.25+3*peak(h,5.5,1.5)+2*peak(h,8.5,1.5)+peak(h,20,3))/h);
+ add(7,h=>(.2+3*peak(h,3,1)+2*peak(h,6,1.2)+.6*peak(h,20,3))/h);
+ add(8,h=>({1:1,3:.2,7:.35,11:.25,13:.18,17:.1})[h]||0);
+ make(9,x=>S(2.8*S(x)));
+ add(10,h=>({1:1,2:.6,3:.55,4:.35,6:.4,8:.2,9:.2,12:.18,16:.12})[h]||0);
+ return t})();
+// Shared sixteenth-note scales for Beat Repeat and MIDI Switch.
+const BR_IV=[1,2,4,8,16,32,64],BR_GATE=[1,2,3,4,6,8,12,16,24,32,48,64],
+ BR_GRID=[.25,1/3,.5,2/3,1,4/3,2,8/3,3,4,16/3,8,16],BR_GRID_NAMES=['1/64','1/48','1/32','1/24','1/16','1/12','1/8','1/6','3/16','1/4','1/3','1/2','1/1'],
+ BR_TRIP=[1,3,5,7,10],BR_REGRID=[Infinity,4,2,1,0];
+const MS_EVERY=[2,4,8,16,32,64,128],MS_IV=[2,4,8,16,32,64],MS_GRID=[.5,2/3,1,4/3,2,8/3,3,4],MS_GRID_NAMES=['1/32','1/24','1/16','1/12','1/8','1/6','3/16','1/4'];
