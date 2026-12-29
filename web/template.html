@@ -11,6 +11,9 @@ header>b,header label,header button{display:inline-flex;align-items:center;gap:8
 header>b,header label{color:#aeb8cc}header output{font-variant-numeric:tabular-nums;min-width:3ch;color:#fff;font-weight:600}
 header input[type=range]{accent-color:#6c9be8;margin:0;width:112px;cursor:pointer}
 header button:first-of-type{color:#79dcd0;font-weight:600;justify-content:center;min-width:82px}
+#snap{margin-left:auto;width:36px;padding:0;justify-content:center;color:#adb8cb;cursor:pointer}
+#snap:hover{background:#30394a;color:#fff}
+#snap[aria-pressed=true]{color:#111b2b;background:#94c8ff}
 #menu{position:fixed;z-index:3;display:flex;gap:7px;background:#1c2028fa;border:1px solid #3a4252;padding:10px;border-radius:16px;box-sizing:border-box;max-height:calc(100vh - 8px);max-width:calc(100vw - 8px);overflow:auto;box-shadow:0 10px 24px #0004}
 #menu div{display:flex;flex-direction:column;gap:4px;white-space:nowrap}
 #menu button{text-align:left;color:#dde;line-height:18px}
@@ -36,7 +39,12 @@ header button:first-of-type{color:#79dcd0;font-weight:600;justify-content:center
 #help{position:fixed;left:8px;right:8px;bottom:6px;display:flex;flex-wrap:wrap;justify-content:center;gap:5px;pointer-events:none;font:13px "Segoe UI Variable Text","Segoe UI","Avenir Next",system-ui;color:#aeb8cc}
 #help b{color:#fff;font-weight:600}
 #roll{position:fixed;inset:56px 24px 32px;z-index:2;background:#1c2028;border:1px solid #535e75;border-radius:10px;display:flex;flex-direction:column;overflow:hidden}#roll[hidden]{display:none}#roll>div{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px}#roll canvas{position:static;flex:1 1 0;height:0;min-height:0}</style>
-<canvas></canvas><header><b>v/*VERSION*/</b><button onclick="play(this)">▶ Play</button><button onclick="save()">Save</button><button onclick="document.getElementById('file').click()">Open</button><input id="file" type="file" accept=".json" hidden onchange="openFile(this)"><input id="sampleFile" type="file" accept="audio/*" hidden onchange="loadSample(this)"><label>BPM <input type="range" min="40" max="200" value="96" oninput="patch.bpm=+this.value;this.nextElementSibling.value=this.value;send()"> <output>96</output></label></header>
+<canvas></canvas><header><b>v/*VERSION*/</b><button onclick="play(this)">▶ Play</button><button onclick="save()">Save</button><button onclick="document.getElementById('file').click()">Open</button><input id="file" type="file" accept=".json" hidden onchange="openFile(this)"><input id="sampleFile" type="file" accept="audio/*" hidden onchange="loadSample(this)"><label>BPM <input type="range" min="40" max="200" value="96" oninput="patch.bpm=+this.value;this.nextElementSibling.value=this.value;send()"> <output>96</output></label>
+<button id="snap" type="button" aria-label="Snap to grid" aria-pressed="false" title="Snap to grid · 10 px">
+<svg width="23" height="18" viewBox="0 0 23 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<path d="M2 3h3.5v7a2.5 2.5 0 0 0 5 0V3H14v7a6 6 0 0 1-12 0ZM2 6.5h3.5m5 0H14"/>
+<path d="M18 4h.1m3.4 0h.1M18 8.5h.1m3.4 0h.1M18 13h.1m3.4 0h.1" stroke-width="2"/>
+</svg></button></header>
 <footer id="help"><span><b>Right-click</b> add blocks · delete · pin a slider to Master</span><span><b>Drag</b> move, turn, pan the canvas</span><span><b>Double-click</b> reset, open clip or sample, write a note</span><span data-nav><b>Wheel</b> zoom</span><span><b>Space + drag</b> pan anywhere</span><span><b>Cable</b> click an output, then an input · same again unplugs · right-click drops it</span><span><b>Modulate</b> click an LFO output, then any slider</span><span><b>Right-drag</b> erase</span><span><b>Ctrl / Shift</b> select · <b>Ctrl-drag</b> copy</span><span><b>Ctrl C V Z Y · Del</b></span></footer><div id="menu" hidden></div><div id="mixer"></div><div id="roll" hidden><div><b>Piano roll</b> bars: <button data-b="0">1</button><button data-b="1">2</button><button data-b="2">4</button><button data-b="3">8</button><button onclick="closeRoll()">✕ Close</button><small>Click to add or drag a note, its right edge sets length. Right-drag erases. Scroll pitch · Pinch or Ctrl + wheel to zoom · Swipe or Shift + wheel to pan · Velocity below.</small></div><canvas></canvas></div>
 <script id="engine" type="text/worklet">/*TABLES*//*ENGINE*/</script>
 <script>/*TABLES*//*UI*/</script>

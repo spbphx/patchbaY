@@ -1,4 +1,6 @@
 // build.py embeds shared wavetables and saturation curves in both scripts.
+const FILTER_TYPES=['Filter','Polivoks','ZDF','SEM'],MOD_TYPES=['Chorus','Phaser','Flanger'];
+const family=k=>FILTER_TYPES.includes(k)?FILTER_TYPES:MOD_TYPES.includes(k)?MOD_TYPES:null;
 // Each ADAA pair contains a transfer function with unit slope at zero and its integral.
 const SOFT=[u=>u/Math.sqrt(1+u*u),u=>Math.sqrt(1+u*u)];
 const SAT=[SOFT,SOFT, // Biased tube and tape.

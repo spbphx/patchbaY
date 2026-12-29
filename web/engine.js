@@ -1135,11 +1135,38 @@ function outputStage(e,n){
   z[2*c]=bass+Z-Z;z[2*c+1]=lp+Z-Z
  }
 }
+// Expand linked controls before smoothing. Existing projects keep their individual
+// targets until the corresponding control is edited. CV remains normalized.
+function toneTargets(x){
+ const t=x.tg,b=x.base,mod=x.modMask,linked=x.n.linked;
+ if(linked&1){
+  const a=t[4]=2*(mod&16?t[4]:b[4]);
+  if(x.kind=='Osc'){
+   t[10]=mod&1024?t[10]:a;
+   t[11]=mod&2048?t[11]:a
+  }else if(x.kind=='Wavetable'&&!(mod&512))t[9]=a
+ }
+ if(linked&2)t[7]=.5*(mod&128?t[7]:b[7])
+}
+// Keep both kernels alive only during the short model transition.
+function changeover(e,x,n){
+ const old=x.previous;
+ old.run(e,old,n);
+ const step=1/(.012*e.sr);
+ let t=x.fade;
+ for(let j=0;j<n;j++){
+  t=MIN(1,t+step);
+  const a=t<=0?0:t*t*(3-2*t);
+  x.L[j]=old.L[j]+(x.L[j]-old.L[j])*a;
+  x.R[j]=old.R[j]+(x.R[j]-old.R[j])*a
+ }
+ x.fade=t;if(t>=1)x.previous=null
+}
 class Block{
  constructor(n,sr){this.id=n.id;this.kind=n.kind;
   if(n.kind=='FM'||n.kind=='Wavetable'){this.dac=new Float64Array(8);this.seed=(n.id>>>0)%2147483646+1;this.phase=0}
   this.au=AU.includes(n.kind);this.needsInput=n.kind=='Follow'||this.au&&!INST.includes(n.kind);this.run=K[n.kind];this.st=INIT[n.kind]?.(sr,n.id)??{};
-  this.L=new Float64Array(BL);this.R=new Float64Array(BL);this.p=new Float64Array(16);this.base=new Float64Array(16);this.tg=new Float64Array(16);this.fresh=true;this.note={n:[60],g:0,l:1};this.v=0;this.detail=false;this.paramCount=0;this.mg=-1;this.gains=new Float64Array(16).fill(-1)}
+  this.L=new Float64Array(BL);this.R=new Float64Array(BL);this.p=new Float64Array(16);this.base=new Float64Array(16);this.tg=new Float64Array(16);this.fresh=true;this.note={n:[60],g:0,l:1};this.v=0;this.detail=false;this.paramCount=0;this.previous=null;this.fade=0;this.mg=-1;this.gains=new Float64Array(16).fill(-1)}
 }
 class PB extends AudioWorkletProcessor{
  constructor(o){super();this.dec=[new Float64Array(62+BL),new Float64Array(62+BL)];this.dc=new Float64Array(2);this.s=[];this.q=[];this.map=new Map();this.t=0;this.c=0;this.posted=0;this.bpm=112;this.sr=sampleRate*2;
@@ -1162,19 +1189,27 @@ class PB extends AudioWorkletProcessor{
   for(let i=0;i<p.length&&i<16;i++)x.base[i]=p[i];
   // Keep the high-water mark to finish ramps after loading a shorter legacy array.
   x.paramCount=MIN(16,MAX(x.paramCount,p.length));
-  x.tg.set(x.base);x.smooth=!x.fresh;
+  x.tg.set(x.base);if(x.n.linked)toneTargets(x);x.smooth=!x.fresh;
   if(x.kind=='Reverb'){
    const ty=R(x.base[3]*5),mod=x.mod.some(m=>m[0]===3);
    if(mod||ty>0&&ty<4)x.st.tank??=new Tank(this.sr);
    if(mod||ty>=4)x.st.conv??=new Convolution()
   }
-  if(x.fresh){x.p.set(x.base);x.fresh=false}
+  if(x.fresh){x.p.set(x.tg);x.fresh=false}
  }
  load({nodes,wires,bpm,master}){
   this.setMaster(master);
   nodes=nodes.filter(n=>n.kind!='Caption');
   const old=this.map,by=this.map=new Map();this.bpm=bpm;
-  this.s=nodes.map(n=>{let x=old.get(n.id);if(x?.kind!=n.kind)x=new Block(n,this.sr);by.set(n.id,x);x.n=n;
+  this.s=nodes.map(n=>{let x=old.get(n.id);if(x?.kind!=n.kind){
+    const prev=x;x=new Block(n,this.sr);
+    if(prev&&family(n.kind)?.includes(prev.kind)){
+     x.previous=prev.previous&&prev.fade<.5?prev.previous:prev;prev.previous=null;
+     // Keep the new wet line muted until even the farthest tap has real input.
+     x.fade=n.kind=='Chorus'?-2.1:n.kind=='Flanger'?-.65:0
+    }
+   }
+   by.set(n.id,x);x.n=n;
    if(n.kind=='Sampler'&&x.st.sampleKey!=n.sampleKey){x.st.sample=null;x.st.sampleKey=n.sampleKey}
    x.base.fill(.5);if(n.kind=='Steps')x.base.fill(1,8);if(n.kind=='FM')x.base[4]=.35;
    if(n.kind=='Osc')x.base[10]=x.base[11]=0;if(n.kind=='ADSR')x.base[5]=x.base[6]=0;
@@ -1188,7 +1223,7 @@ class PB extends AudioWorkletProcessor{
    x.cutoff=x.kind=='Filter'||x.kind=='Polivoks'||x.kind=='ZDF'||x.kind=='SEM';x.cvLag=0;
    x.dep=w.filter(w=>!(w[2]>=0)||this.s.indexOf(by.get(w[0]))<this.s.indexOf(x)).map(w=>by.get(w[0]));
    const mods=w.filter(w=>w[2]>=0);x.mod=[...new Set(mods.map(w=>w[2]))].map(j=>[j,mods.filter(w=>w[2]==j).map(w=>by.get(w[0])),0]);
-   for(const m of x.mod)if(m[0]<16)x.paramCount=MAX(x.paramCount,m[0]+1);
+   x.modMask=0;for(const m of x.mod)if(m[0]<16){x.paramCount=MAX(x.paramCount,m[0]+1);x.modMask|=1<<m[0]}
    x.b=by.get(w.find(w=>w[2]<0)?.[0]);
    x.master=x.au&&!wires.some(w=>w.length<3&&w[0]==x.id&&by.get(w[1])?.au)}
   for(const x of this.s)this.params(x,x.n.p);
@@ -1217,6 +1252,7 @@ class PB extends AudioWorkletProcessor{
     if(x.au){
      if(x.kind=='Delay'||x.kind=='Reverb')p[3]=tg[3];
      if(x.kind=='Drum')p[4]=tg[4];
+     if(x.n.linked&&x.mod.length)toneTargets(x);
      for(let i=0;i<x.paramCount;i++){
       if(p[i]===tg[i])continue;
       const v=p[i]+(tg[i]-p[i])*.25,next=!tg[i]&&v<1e-9?0:v;
@@ -1244,6 +1280,7 @@ class PB extends AudioWorkletProcessor{
    this.nt=nt;this.g=nt?nt.g:0;this.ns=nt?nt.n:C4;if(nt)x.note.l=nt.l;
    if(this.g)x.held=this.ns;if(x.b?.note.g)x.hot=1;
    x.run(this,x,n);
+   if(x.previous)changeover(this,x,n);
    if(this.jitter&&x.dac)converter(x,n,this.jitter);
    if(x.master){const to=(x.n.gain??.5)*2,L=x.L,Q=x.R;let g=x.mg<0?to:x.mg;const d=(to-g)/n;x.mg=to;for(let k=0;k<n;k++){g+=d;ml[k]+=L[k]*g;mr[k]+=Q[k]*g}}
   }
