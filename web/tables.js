@@ -1,6 +1,20 @@
 // build.py embeds shared wavetables and saturation curves in both scripts.
 const FILTER_TYPES=['Filter','Polivoks','ZDF','SEM'],MOD_TYPES=['Chorus','Phaser','Flanger'];
 const family=k=>FILTER_TYPES.includes(k)?FILTER_TYPES:MOD_TYPES.includes(k)?MOD_TYPES:null;
+// Even indices retain the four original LFO shapes.
+const LFO_NAMES=['sine','saw up','tri','saw down','square','pulse 25%','random'];
+const lfoShape=(v,legacy)=>legacy?2*Math.round(v*3):Math.round(v*6);
+function lfoWave(w,h,sine,random){
+ switch(w){
+  case 0:return sine(h);
+  case 1:return 2*h-1;
+  case 2:return 1-4*Math.abs(h-.5);
+  case 3:return 1-2*h;
+  case 4:return h<.5?1:-1;
+  case 5:return h<.25?1:-1;
+  default:return random
+ }
+}
 // Each ADAA pair contains a transfer function with unit slope at zero and its integral.
 const SOFT=[u=>u/Math.sqrt(1+u*u),u=>Math.sqrt(1+u*u)];
 const SAT=[SOFT,SOFT, // Biased tube and tape.

@@ -570,12 +570,12 @@ const div=[.5,1,2,3,4][R(p[2]*4)],r=R(p[0]*5);let hit=0;
   if(k!==s.k){s.k=k;s.r=c>1?(s.r+1+(hash(k*1.3+x.id)*(c-1)|0))%c:0}
   const i=!c?0:mode==0?MIN(c-1,R(p[1]*3)):mode==1?k%c:s.r%c,src=c?x.in[i].note:null,g=src?src.g:0,moved=i!==s.i,onset=g&&(!s.pg||moved);
   if(g){put(s.last,src.n);s.ll=src.l}s.i=i;s.pg=g;
-  const base=MS_GRID[R(p[5]*7)],ik=Math.floor(pos/MS_IV[R(p[4]*5)]),gk=Math.floor(pos/base),hold=p[10]>.5,
+  const base=MS_GRID[R(p[5]*7)],ik=Math.floor(pos/MS_IV[R(p[4]*5)]),gk=Math.floor(pos/base),hold=p[10]>.5,cv=x.modMask&(1<<10),
    pick=()=>{const v=p[7];return MS_GRID[MIN(7,MAX(0,R(p[5]*7)+(v?R(rnd()*v*3):0)))]};
-  // Manual repeats start on the grid. Automatic repeats use interval and chance.
-  if(hold?!s.held&&gk!==s.gk:ik!==s.ik&&hash(ik*2.7+x.id*.31)<p[3]){s.on=1;s.held=hold;s.t0=s.ss=pos;s.end=pos+BR_GATE[R(p[6]*11)];s.len=base;s.rep=0;s.m=0;s.cur=-1}
+  // CV gates follow threshold crossings. Manual and automatic repeats stay quantized.
+  if(hold?!s.held&&(cv||gk!==s.gk):!cv&&ik!==s.ik&&hash(ik*2.7+x.id*.31)<p[3]){s.on=1;s.held=hold;s.t0=s.ss=pos;s.end=pos+BR_GATE[R(p[6]*11)];s.len=base;s.rep=0;s.m=0;s.cur=-1}
   s.ik=ik;s.gk=gk;
-  if(s.on&&(pos<s.ss||(s.held?!hold:pos>=s.end))){s.on=0;s.held=0}
+  if(s.on&&(pos<s.ss||(cv||s.held?!hold:pos>=s.end))){s.on=0;s.held=0}
   if(s.on&&pos-s.ss>=s.len){s.ss+=s.len;s.rep++;s.len=pick();s.cur=-1}
   if(!s.on||!s.rep){
    if(s.on){if(g&&(onset||!s.m)&&s.m<8){const v=s.ev[s.m++];v.at=pos-s.t0;v.len=0;v.l=src.l;put(v.n,src.n)}
@@ -827,7 +827,7 @@ const div=[.5,1,2,3,4][R(p[2]*4)],r=R(p[0]*5);let hit=0;
     // One Newton step for OTA loss proportional to bp - soft(bp).
     const D=1+f*(k+f),base=(a+f*(u-b))/D,r=1/Math.sqrt(1+base*base),
      bp=base-.72*f*base*(1-r)/(D+.72*f*(1-r*r*r)),lp=b+f*bp,
-     hp=u-lp-k*bp-.72*(bp-soft(bp));
+     hp=hpMix?u-lp-k*bp-.72*(bp-soft(bp)):0;
     a=2*bp-a;b=2*lp-b;
     buf[j]=((lp*lpMix+hp*hpMix)*(1-m)+bp*m)*gain
    }
@@ -1149,7 +1149,7 @@ const div=[.5,1,2,3,4][R(p[2]*4)],r=R(p[0]*5);let hit=0;
  },
  LFO(e,x,n){
   const{p,st:s}=x,h0=s.ph||0,h=s.ph=p[3]>.5?e.pos/[64,32,16,8,4,2,1][R(p[0]*6)]%1:(h0+.02*2**(p[0]*10)*n/e.sr)%1;if(h<h0)s.h=rnd();
-  const w=R(p[2]*3);x.v=(w==0?sn(h):w==1?1-4*Math.abs(h-.5):w==2?(h<.5?1:-1):s.h||0)*p[1]*.5
+  x.v=lfoWave(lfoShape(p[2],x.n.legacyShape),h,sn,s.h||0)*p[1]*.5+(p[4]-.5)
  },
 };
 // Order dependencies to avoid adding a block of latency to backward cables.
@@ -1299,7 +1299,11 @@ class PB extends AudioWorkletProcessor{
      for(let j=0;j<src.length;j++){a+=src[j].v;if(src[j].detail)detail=true}a/=src.length;
      if(!i&&x.cutoff&&detail)cutoffCV(this,x,src,n);
      if(this.circuit){const v=a/(1+.08*a*a);m[2]+=.84*(v-m[2]);a+=this.circuit*(m[2]-a)}
-     tg[i]=MIN(1,MAX(0,x.base[i]+a))
+     // Repeat is a gate. Bipolar LFOs cross its midpoint at zero.
+     if(i==10&&x.kind=='MidiSwitch'){
+      for(let j=0;j<src.length;j++)if(src[j].kind=='LFO'||src[j].kind=='Drift')a+=.5/src.length;
+      tg[i]=a>.5?1:0
+     }else tg[i]=MIN(1,MAX(0,x.base[i]+a))
     }
     if(this.rail&&x.cutoff)tg[0]=MAX(0,tg[0]-this.rail/6.238);
     x.smooth=false;

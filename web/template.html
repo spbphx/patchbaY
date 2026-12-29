@@ -18,7 +18,7 @@ header button:first-of-type{color:#79dcd0;font-weight:600;justify-content:center
 #menu div{display:flex;flex-direction:column;gap:4px;white-space:nowrap}
 #menu button{text-align:left;color:#dde;line-height:18px}
 #menu b{color:#aeb8cc;font-weight:600;line-height:22px;padding:0 11px}
-#menu button:hover,header button:hover{background:#384355;color:white}
+#menu button:hover,#menu button.hot,header button:hover{background:#384355;color:white}
 #menu button:focus-visible,header button:focus-visible{outline:2px solid #6c9be8}
 #menu .patches,#menu .effects{display:block;columns:2;column-gap:7px}#menu .patches button,#menu .effects button{display:block;width:100%;margin-bottom:4px;break-inside:avoid}
 #menu .patches b,#menu .effects b{display:block;column-span:all;margin-bottom:4px}#menu[hidden]{display:none}
@@ -31,7 +31,16 @@ header button:first-of-type{color:#79dcd0;font-weight:600;justify-content:center
 #mixer input[type=text]:hover,#mixer input[type=text]:focus{border-bottom-color:#66728c;outline:none}
 #mixer .pin{padding:6px 9px 6px 11px;border-radius:8px;background:color-mix(in srgb,var(--c) 16%,transparent);box-shadow:inset 3px 0 var(--c)}#mixer .pin input[type=text]{color:#fff;font-weight:500}
 #mixer section{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px 6px;margin:12px 0 4px;text-align:center;font-size:12px}
-#mixer section span,#mixer section output{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#mixer section>div{position:relative;min-width:0;border-radius:8px}
+#mixer section>div.moving{opacity:.42}
+#mixer section>div.over{background:#334662;outline:1px solid #87bcff}
+#mixer section input[type=text]{box-sizing:border-box;width:100%;padding:0 12px;color:#dde;font:inherit;text-align:center;line-height:16px}
+#mixer section input[type=text]:focus{padding:0 2px;background:#1c2028;border-radius:3px}
+#mixer .grip{position:absolute;right:-4px;top:-2px;width:18px;height:20px;cursor:grab;color:#8996ab}
+#mixer .grip:before{content:"";position:absolute;inset:2.5px 4px;background:radial-gradient(circle,currentColor 1.15px,transparent 1.5px) 0 0/5px 5px}
+#mixer .grip:hover{color:#c7e4ff}
+#mixer section input:focus+.grip{visibility:hidden}
+#mixer section output{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #mixer section button{display:block;position:relative;width:44px;height:44px;border-radius:50%;margin:4px auto;padding:0;cursor:ns-resize;touch-action:none;background:conic-gradient(from 225deg,#6ca9ff var(--arc),#505b70 0 270deg,transparent 0)}
 #mixer section button:before,#mixer section button:after{content:"";position:absolute;inset:2px;background:#303948;border-radius:50%;border:2px solid #191f29}
 #mixer section button:after{inset:6px 21px 23px;background:white;border:none;border-radius:2px;transform-origin:50% 16px;transform:rotate(calc(var(--arc) - 135deg))}
@@ -40,11 +49,11 @@ header button:first-of-type{color:#79dcd0;font-weight:600;justify-content:center
 #help b{color:#fff;font-weight:600}
 #roll{position:fixed;inset:56px 24px 32px;z-index:2;background:#1c2028;border:1px solid #535e75;border-radius:10px;display:flex;flex-direction:column;overflow:hidden}#roll[hidden]{display:none}#roll>div{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px}#roll canvas{position:static;flex:1 1 0;height:0;min-height:0}</style>
 <canvas></canvas><header><b>v/*VERSION*/</b><button onclick="play(this)">▶ Play</button><button onclick="save()">Save</button><button onclick="document.getElementById('file').click()">Open</button><input id="file" type="file" accept=".json" hidden onchange="openFile(this)"><input id="sampleFile" type="file" accept="audio/*" hidden onchange="loadSample(this)"><label>BPM <input type="range" min="40" max="200" value="96" oninput="patch.bpm=+this.value;this.nextElementSibling.value=this.value;send()"> <output>96</output></label>
-<button id="snap" type="button" aria-label="Snap to grid" aria-pressed="false" title="Snap to grid · 10 px">
+<button id="snap" type="button" aria-label="Snap to grid" aria-pressed="false" title="Snap to grid · 10 px&#10;Right-click to arrange all blocks">
 <svg width="23" height="18" viewBox="0 0 23 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 <path d="M2 3h3.5v7a2.5 2.5 0 0 0 5 0V3H14v7a6 6 0 0 1-12 0ZM2 6.5h3.5m5 0H14"/>
 <path d="M18 4h.1m3.4 0h.1M18 8.5h.1m3.4 0h.1M18 13h.1m3.4 0h.1" stroke-width="2"/>
 </svg></button></header>
-<footer id="help"><span><b>Right-click</b> add blocks · delete · pin a slider to Master</span><span><b>Drag</b> move, turn, pan the canvas</span><span><b>Double-click</b> reset, open clip or sample, write a note</span><span data-nav><b>Wheel</b> zoom</span><span><b>Space + drag</b> pan anywhere</span><span><b>Cable</b> click an output, then an input · same again unplugs · right-click drops it</span><span><b>Modulate</b> click an LFO output, then any slider</span><span><b>Right-drag</b> erase</span><span><b>Ctrl / Shift</b> select · <b>Ctrl-drag</b> copy</span><span><b>Ctrl C V Z Y · Del</b></span></footer><div id="menu" hidden></div><div id="mixer"></div><div id="roll" hidden><div><b>Piano roll</b> bars: <button data-b="0">1</button><button data-b="1">2</button><button data-b="2">4</button><button data-b="3">8</button><button onclick="closeRoll()">✕ Close</button><small>Click to add or drag a note, its right edge sets length. Right-drag erases. Scroll pitch · Pinch or Ctrl + wheel to zoom · Swipe or Shift + wheel to pan · Velocity below.</small></div><canvas></canvas></div>
+<footer id="help"><span><b>Right-click</b> open menu · release on a block to add · pin a slider</span><span><b>Drag</b> move, turn, pan the canvas</span><span><b>Double-click</b> reset, open clip or sample, write a note</span><span data-nav><b>Wheel</b> zoom</span><span><b>Space + drag</b> pan anywhere</span><span><b>Cable</b> click an output, then a block · same again unplugs · right-click drops it</span><span><b>Modulate</b> click an LFO output, then any slider</span><span><b>Right-drag</b> erase from a block or cable · Alt from empty space</span><span><b>Ctrl / Shift</b> select · <b>Ctrl-drag</b> copy</span><span><b>Ctrl C V Z Y · Del</b></span></footer><div id="menu" hidden></div><div id="mixer"></div><div id="roll" hidden><div><b>Piano roll</b> bars: <button data-b="0">1</button><button data-b="1">2</button><button data-b="2">4</button><button data-b="3">8</button><button onclick="closeRoll()">✕ Close</button><small>Click to add or drag a note, its right edge sets length. Right-drag erases. Scroll pitch · Pinch or Ctrl + wheel to zoom · Swipe or Shift + wheel to pan · Velocity below.</small></div><canvas></canvas></div>
 <script id="engine" type="text/worklet">/*TABLES*//*ENGINE*/</script>
 <script>/*TABLES*//*UI*/</script>
