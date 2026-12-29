@@ -13,6 +13,7 @@ const SAT_NAMES=['Tube','Tape','Diode','TransistorSat'],SAT_BIAS=[.35,0,0,.2];
 // Compensate drive-dependent loudness.
 const satGain=(ty,g,b)=>{const f=SAT[ty][0];let q=0,m=0; // Estimate AC power from four sine samples at amplitude 0.2.
  for(const a of[.0765,.1848,-.0765,-.1848]){const v=f(a*g+b);q+=v*v;m+=v}return Math.sqrt(.08/(q-m*m/4))*g**-.04};
+const toneNote=v=>69+12*(13.5*v-8),delayMs=v=>10*200**v;
 // Free Echo time is stored in internal samples for existing patches.
 const echoSamples=v=>8*Math.exp(v*Math.log(750));
 const WT_NAMES=['sine','tri','saw','square','pulse','organ','vox A','vox O','glass','fold','solar'];

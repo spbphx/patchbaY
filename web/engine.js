@@ -50,7 +50,7 @@ class Half{
   b.copyWithin(0,2*n,2*n+10)}
 }
 // Asymmetric VCA with bass emphasis and DC rejection.
-const warm=(buf,n,w,c,a,sr)=>{const d=1+a*1.5,off=TH(.35*a),lo=900/sr,dc=50/sr;let u=w[c*2],v=w[c*2+1];
+const warm=(buf,n,w,c,a,sr,hp=50)=>{const d=1+a*1.5,off=TH(.35*a),lo=900/sr,dc=hp/sr;let u=w[c*2],v=w[c*2+1];
  for(let i=0;i<n;i++){const q=(TH(buf[i]*d+.35*a)-off)/d;u+=(q-u)*lo;const o=q+u*.5*a;v+=(o-v)*dc;buf[i]=o-v}
  w[c*2]=u+Z-Z;w[c*2+1]=v+Z-Z};
 
@@ -125,6 +125,21 @@ function circuitWave(t,d,W,c,s,q,k,pw){
  }
  return v
 }
+// Compensate the BLEP's upper-octave droop before the modular output rolls off.
+function vcoOutput(buf,n,s,c,mix){
+ const b=s.vco,g=s.b0,k=s.a1,o=c*2;let a=b[o],d=b[o+1];
+ for(let i=0;i<n;i++){
+  const x=buf[i],y=g*x+a;
+  a=2*g*x+d+k*y;d=g*x-s.a2*y;
+  buf[i]=x+mix*(y-x)
+ }
+ b[o]=a+Z-Z;b[o+1]=d+Z-Z
+}
+function oscState(sr,id){
+ const t=Math.tan(Math.PI*16300/sr),r=1/(1+t/.98+t*t);
+ return {...synth(id),ph:phases(0),step:new Float64Array(UNI),sp:0,edge:new Float64Array(SLOTS*UNI*2),
+  W:new Float64Array(4).fill(-1),T:new Float64Array(4),vco:new Float64Array(4),b0:t*t*r,a1:2*(1-t*t)*r,a2:(1-t/.98+t*t)*r}
+}
 // Two low voices and three high voices as in Solar.
 const DRONE=[[-12,-12,0,0,0],[-12,0,0,12,24],[-12,-5,0,7,12],[-12,0,3,7,12],[-12,-5,0,2,7],[-12,0,4,7,14],[0,12,19.02,24,27.86]];
 const BEAT=[-1,.62,-.37,.83,-.55],PAN=[.5,.3,.7,.15,.85];
@@ -193,18 +208,18 @@ const OFFSET=TH(.072),bend=(v,a)=>v+a*(TH(v+.072)-OFFSET-v);
 const tap=(s,d,i,time)=>s.changed&&s.age<time+2?0:hermite(d,i,time);
 function colourDelay(e,x,n){
  const {st:s,p,L,R:Q}=x,{N,ty,mem:z}=s,{il,ir,sr}=e,A=s.d[0],B=s.d[1],a=p[4],wet=p[2],
-  lag=MIN(N-3,Math.floor((1+R(p[0]*7))*15/e.bpm*sr)),sec=lag/sr,
+  free=p[5]>.5,lag=MIN(N-3,free?delayMs(p[0])*sr*.001:Math.floor((1+R(p[0]*7))*15/e.bpm*sr)),sec=lag/sr,
   fb=p[1]*(.95+.13*a*p[1]**4),rate=MIN(.9,11000/sec/sr),slew=1-EX(-62.83/sr),
   cutoff=ty==1?MIN(8500,2800/sec):ty==2?7900:ty==3?MIN(16000,rate*sr*.45):.35*sr/6.283,
   lp=ty?1-EX(-6.283*cutoff*(1-a*.36)/sr):.35-.16*a,hp=a*150/sr,leak=1-EX(-80/sr);
  if(!s.lag)s.lag=lag;if(!s.motor)s.motor=s.lag;
- if(a){s.lag=lag;s.x=0}
+ if(a||free){s.lag=lag;s.x=0}
  else if(lag!=s.lag&&s.x<=0){s.old=s.lag;s.lag=lag;s.x=1}
  let i=s.i,f=s.f[0],g=s.f[1],xf=s.x,m=s.motor;
  for(let j=0;j<n;j++){
   if(++i==N)i=0;
   let time=s.lag,wow=0;
-  if(a){m+=(time-m)*slew;time=m}else m=time;
+  if(a||free){m+=(time-m)*slew;time=m}else m=time;
   if(ty==2){const t=(e.t+j)/sr;wow=sr*(.00068*sn(.63*t)+.000073*sn(6.39*t));time=MIN(N-3,time+wow)}
   let l=tap(s,A,i,time),r=tap(s,B,i,time);
   if(ty==2){
@@ -234,7 +249,13 @@ function colourDelay(e,x,n){
    z[4]+=(left-z[4])*hp;z[5]+=(right-z[5])*hp;
    left=bend(left-z[4],a);right=bend(right-z[5],a)
   }
-  left+=u;
+  // The pedal's first return arrives on the right, 1 ms later than the repeat spacing.
+  if(p[5]&&!ty){
+   const pre=s.pre;
+   right+=p[5]*pre[s.preAt];pre[s.preAt]=u;
+   if(++s.preAt==pre.length)s.preAt=0;
+   left+=(1-p[5])*u
+  }else left+=u;
   if(ty==1){
    z[2]+=(Math.abs(left)-z[2])*leak;z[3]+=(Math.abs(right)-z[3])*leak;
    left=TH(left/Math.sqrt(.025+z[2]));right=TH(right/Math.sqrt(.025+z[3]))
@@ -422,7 +443,7 @@ function kitDrum(e,x,n){
 }
 // Allocate buffers at load time to keep the render loop allocation-free.
 const INIT={
- Osc:(sr,id)=>({...synth(id),ph:phases(0),sp:0,edge:new Float64Array(SLOTS*UNI*2),W:new Float64Array(4).fill(-1),T:new Float64Array(4)}),
+ Osc:oscState,
  Pad:()=>({ph:Float64Array.from({length:12},Math.random),dr:new Float64Array(12),mp:new Float64Array(12),sp:new Float64Array(4),e:0,f:new Float64Array(2),n:[],w:new Float64Array(4)}),
  FM:()=>({cp:0,c2:0,mp:0,y:0,dr:new Float64Array(1),e:0,w:new Float64Array(4)}),
  Wavetable:(sr,id)=>({...synth(id),ph:phases(0),pr:phases(.31),tb:-1}),
@@ -435,7 +456,7 @@ const INIT={
  Sampler:()=>({sample:null,sampleKey:undefined,voices:Array.from({length:8},()=>({pos:0,end:0,step:1,level:1,fade:0,active:0})),held:new Float64Array(8),count:0,next:0}),
  SEM:()=>({h:[new Half,new Half],z:new Float64Array(8),band:-1}),
  ZDF:()=>({h:[new Half,new Half],z:new Float64Array(14),loop:new Float64Array(4),q:-1,m:0}),
- Filter:()=>({e:0,g:0,f:-1,dr:0,z:new Float64Array(10)}),
+ Filter:()=>({e:0,g:0,f:-1,dr:0,z:new Float64Array(10),ac:new Float64Array(8)}),
  Dist:()=>({f:new Float64Array(2),h:[new Half,new Half]}),
  Saturator:()=>({ty:-1,fade:1,env:0,z:new Float64Array(18),h:[new Half,new Half],g:-1,c:1,b:0,off:0,m:0,o:1}),
  TransientShaper:()=>({pk:0,hold:0,lag:0,long:0,g:1,o:-1,e:0}),
@@ -444,7 +465,7 @@ const INIT={
  Chorus:sr=>{const N=Math.ceil(sr*.05);return{N,d:stereo(N),i:0,ph:0,d0:-1,d1:-1}},
  Flanger:sr=>{const N=Math.ceil(sr*.012);return{N,d:stereo(N),i:0,ph:0,d0:-1}},
  Phaser:()=>({z:new Float64Array(12),f:new Float64Array(2),ph:0,a:-2}),
- Delay:sr=>{const N=sr*4|0;return{N,d:stereo(N),i:0,f:new Float64Array(2),lag:0,old:0,x:0,ty:-1,fade:1,motor:0,age:0,mem:new Float64Array(11)}},
+ Delay:sr=>{const N=sr*4|0;return{N,d:stereo(N),i:0,f:new Float64Array(2),lag:0,old:0,x:0,ty:-1,fade:1,motor:0,age:0,mem:new Float64Array(11),pre:new Float64Array(R(sr*.001)),preAt:0}},
  Reverb:sr=>({ty:-1,fade:1,d:[29.7,37.1,41.1,43.7,53.9,61.3,67.7,73.1].map(ms=>new Float32Array(ms*sr/1000|0)),i:new Int32Array(8),lp:new Float64Array(8),drift:new Float64Array(8),delta:new Float64Array(8),tank:null,conv:null}),
  Shimmer:sr=>({d:[67,79,89,101,113,127,139,151].map(m=>new Float32Array(m*sr/1000|0)),i:new Int32Array(8),lp:new Float64Array(8),v:new Float64Array(8),g:new Float64Array(8),b:new Float32Array(sr*.2|0),w:0,ph:0,a:0,c:0,rk:-1}),
  PitchShift:sr=>{const N=Math.ceil(sr*.2);return{N,d:stereo(N),i:0,ph:0}},
@@ -572,24 +593,37 @@ const div=[.5,1,2,3,4][R(p[2]*4)],r=R(p[0]*5);let hit=0;
   s.lit=o.g?6144:MAX(0,s.lit-n);s.e=i;s.a=s.on?s.rep+1:0;s.g=s.lit>0
  },
  Osc(e,x,n){
-  const{p,st:s,L,R:Q}=x,{sr,g}=e,poly=p[8]>.5;if(g)s.l=e.nt.l;voices(s,e,poly);mute(x);
-  if(!g&&silent(s)){s.ve.fill(0);s.e=0;s.w.fill(0);return}
+  const{p,st:s,L,R:Q}=x,{sr}=e,vco=p[13],free=!x.midi.length,g=free||e.g,poly=!free&&p[8]>.5;
+  if(free){
+   s.l=1;s.vg.fill(0);s.vg[0]=1;s.vn[0]=toneNote(p[12])
+  }else{if(g)s.l=e.nt.l;voices(s,e,poly)}
+  mute(x);
+  if(!g&&silent(s)){s.ve.fill(0);s.e=0;s.w.fill(0);if(vco)s.vco.fill(0);return}
   const ka=1-EX(-1/(.005*sr)),kr=1-EX(-1/((.02+p[2]*p[2]*2)*sr)),amp=p[3]*.35*(s.l??1),sh=p[4]*.18,decay=.99995**n,kick=.05*Math.sqrt(n);
   // Combine wave and morph into four weights once per block.
   const a=R(p[5]*3),m=p[6],W=s.W,T=s.T,first=W[0]<0;T.fill(0);T[a]+=1-m;T[(a+1)%4]+=m;
   for(let i=0;i<4;i++)W[i]=first||Math.abs(T[i]-W[i])<1e-3?T[i]:W[i]+(T[i]-W[i])*.25;
   const count=1+R(p[7]*6);uniGain(s,count,3);
-  for(let v=0;v<count;v++)s.dr[v]=s.dr[v]*decay+rnd()*kick;
+  // Keep a solo VCO on pitch. Component drift still follows Analog.
+  if((free||vco)&&count==1)s.dr[0]=vco ? .9*sn((.25+s.trim[0].speed)*e.t/sr)*MIN(1,p[4]*25) : 0;
+  else for(let v=0;v<count;v++)s.dr[v]=s.dr[v]*decay+rnd()*kick;
   const vintage=p[11],circuit=p[10],edge=circuit?1-EX(-105000/sr):0;
-  const glide=p[9]*p[9]*.35,to=s.vn[0];s.gl=glide<1e-4||s.gl<0?to:to+(s.gl-to)*EX(-n/(glide*sr));
+  const glide=free?0:p[9]*p[9]*.35,to=s.vn[0];s.gl=glide<1e-4||s.gl<0?to:to+(s.gl-to)*EX(-n/(glide*sr));
   for(let i=0;i<SLOTS;i++){if(!slotEnv(s,i,ka,kr,n,vintage))continue;const f=hz(!poly&&!i?s.gl:s.vn[i],e),E=s.E;
    for(let v=0;v<UNI;v++){let u=s.g0[v];const u1=s.ug[v];if(!u&&!u1)continue;
     const q=i*UNI+v,t=s.trim[q],pw=vintage*t.pulse,bias=sh+vintage*t.bias,
-     off=s.off[v],d=f*2**((off*p[0]*25+s.dr[v])/1200)/sr*(vintage?1+vintage*drift(t,e.t/sr):1),du=(u1-u)/n,dp=(s.o0[v]-off)*.25/n;let ph=s.ph[q],pan=.5-s.o0[v]*.25;
-    for(let j=0;j<n;j++){ph+=d;if(ph>=1)ph-=1;u+=du;pan+=dp;const w0=circuit?circuitWave(ph,d,W,circuit,s,q,edge,pw):shapeAt(ph,d,W,pw),w=(w0-bias*(w0*w0-.333))*E[j]*u;L[j]+=w*pan;Q[j]+=w*(1-pan)}s.ph[q]=ph}}
+     off=s.off[v],target=f*2**((off*p[0]*25+s.dr[v])/1200)/sr*(vintage?1+vintage*drift(t,e.t/sr):1),du=(u1-u)/n,dp=(s.o0[v]-off)*.25/n;
+    let ph=s.ph[q],pan=.5-s.o0[v]*.25,d=free&&!i?s.step[v]||target:target;
+    const dd=(target-d)/n;if(!i)s.step[v]=target;
+    for(let j=0;j<n;j++){d+=dd;ph+=d;if(ph>=1)ph-=1;u+=du;pan+=dp;const w0=circuit?circuitWave(ph,d,W,circuit,s,q,edge,pw):shapeAt(ph,d,W,pw),w=(w0-bias*(w0*w0-.333))*E[j]*u;L[j]+=w*pan;Q[j]+=w*(1-pan)}s.ph[q]=ph}}
   const d=hz(poly?s.sn:s.gl,e)*.5/sr,gate=g?1:0,k=gate?ka:kr,pt=poly?.6:1,pg0=s.pg<0?pt:s.pg,dpg=(pt-pg0)*.25/n;let ph=s.sp,env=s.e,pg=pg0;
   for(let i=0;i<n;i++){ph+=d;if(ph>=1)ph-=1;env+=(gate*1.2-env)*k;if(env>1)env=1;pg+=dpg;const sub=p[1]?pulse(ph,d,0)*p[1]*env:0;L[i]=(L[i]*pg+sub)*amp;Q[i]=(Q[i]*pg+sub)*amp}
-  s.sp=ph;s.e=env;s.pg=Math.abs(pt-pg)<1e-3?pt:pg;warm(L,n,s.w,0,p[4],sr);warm(Q,n,s.w,1,p[4],sr)
+  s.sp=ph;s.e=env;s.pg=Math.abs(pt-pg)<1e-3?pt:pg;
+  const hp=(free?12:50)*(1-vco)+6*vco;
+  warm(L,n,s.w,0,p[4],sr,hp);warm(Q,n,s.w,1,p[4],sr,hp);
+  if(vco){vcoOutput(L,n,s,0,vco);vcoOutput(Q,n,s,1,vco)}
+  else if(s.vcoOn)s.vco.fill(0);
+  s.vcoOn=vco
  },
  Pad(e,x,n){
   const{p,st:s,L,R:Q}=x,{sr,g}=e;if(g){put(s.n,e.ns);s.l=e.nt.l}if(!g&&s.e<1e-5){s.e=0;s.w.fill(0);s.f.fill(0);mute(x);return}
@@ -749,14 +783,30 @@ const div=[.5,1,2,3,4][R(p[2]*4)],r=R(p[0]*5);let hit=0;
   const cv=e.fast?sweepCut(e,n,sr,s.e*p[3]*5,.22,start):null;
   if(cv)s.f=cv[n-1];
   // Nonlinear zero-delay transistor ladder (mystran method).
-  const q=p[1]*4.3,dv=.6+p[2]*p[2]*6,norm=1.2/Math.sqrt(MAX(1,dv)),drive=dv*(1+q*.25),hi=p[4]>.5,z=s.z;
-  for(let c=0;c<2;c++){const v=c?e.ir:e.il,y=c?x.R:x.L,o=c*5,m=c?1.006:.994;let f=start*m,z0=z[o],z1=z[o+1],z2=z[o+2],z3=z[o+3],z4=z[o+4];
-   for(let i=0;i<n;i++){f=cv?cv[i]*m:f+df*m;const inp=v[i]*drive+(Math.random()-.5)*4e-5,x0=(inp+z4)*.5;z4=inp; // Thermal noise seeds self-oscillation.
-    const t0=tx(x0-q*z3),t1=tx(z0),t2=tx(z1),t3=tx(z2),t4=tx(z3),a=1/(1+f*t1),bb=1/(1+f*t2),d=1/(1+f*t3),g4=1/(1+f*t4),
-     f3=f*t3*g4,f2=f*t2*d*f3,f1=f*t1*bb*f2,f0=f*t0*a*f1,y3=(g4*z3+f3*d*z2+f2*bb*z1+f1*a*z0+f0*x0)/(1+q*f0),
-     u=t0*(x0-q*y3),y0=t1*a*(z0+f*u),y1=t2*bb*(z1+f*y0),y2=t3*d*(z2+f*y1);
+  // 904A: matched tuning, inverting output and no resonance-dependent bass makeup.
+  const ladder=p[5],head=1-.45*ladder,q=p[1]*4.3,dv=.6+p[2]*p[2]*6,
+   norm=1.2/Math.sqrt(MAX(1,dv))/head*(1-.14*ladder*MAX(0,1-q*.3))*(1-2*ladder),drive=dv*head*(1+q*.25*(1-ladder)),hi=p[4]>.5,z=s.z,
+   ac=s.ac,inK=115/sr,outK=22.6/sr,loopK=88.6/sr;
+  if(!ladder&&s.coupled)ac.fill(0);
+  s.coupled=ladder;
+  for(let c=0;c<2;c++){const v=c?e.ir:e.il,y=c?x.R:x.L,o=c*5,m=1+(c?.006:-.006)*(1-ladder);let f=start*m,z0=z[o],z1=z[o+1],z2=z[o+2],z3=z[o+3],z4=z[o+4];
+   const j=c*4;let input=ac[j],output=ac[j+1],dc=ac[j+2],tail=ac[j+3];
+   for(let i=0;i<n;i++){f=cv?cv[i]*m:f+df*m;
+    // AC coupling inside regeneration changes both bass phase and gain with Q.
+    let src=v[i],offset=0;
+    if(ladder){input+=inK*(src-input);src-=ladder*input;offset=ladder*(dc+tail)}
+    const inp=src*drive+(Math.random()-.5)*4e-5,x0=(inp+z4)*.5;z4=inp; // Thermal noise seeds self-oscillation.
+    const t0=tx(x0-q*(z3-offset)),t1=tx(z0),t2=tx(z1),t3=tx(z2),t4=tx(z3),a=1/(1+f*t1),bb=1/(1+f*t2),d=1/(1+f*t3),g4=1/(1+f*t4),
+     f3=f*t3*g4,f2=f*t2*d*f3,f1=f*t1*bb*f2,f0=f*t0*a*f1,y3=(g4*z3+f3*d*z2+f2*bb*z1+f1*a*z0+f0*(x0+q*offset))/(1+q*f0),
+     u=t0*(x0-q*(y3-offset)),y0=t1*a*(z0+f*u),y1=t2*bb*(z1+f*y0),y2=t3*d*(z2+f*y1);
     z0+=2*f*(u-y0);z1+=2*f*(y0-y1);z2+=2*f*(y1-y2);z3+=2*f*(y2-t4*y3);
-    y[i]=(hi?u-4*y0+6*y1-4*y2+y3:y3)*norm}
+    let out=hi?u-4*y0+6*y1-4*y2+y3:y3;
+    if(ladder){
+     dc+=loopK*(y3-dc);tail+=loopK*(y3-dc-tail);
+     output+=outK*(out-output);out-=ladder*output
+    }
+    y[i]=out*norm}
+   if(ladder){ac[j]=input+Z-Z;ac[j+1]=output+Z-Z;ac[j+2]=dc+Z-Z;ac[j+3]=tail+Z-Z}
    z[o]=z0+Z-Z;z[o+1]=z1+Z-Z;z[o+2]=z2+Z-Z;z[o+3]=z3+Z-Z;z[o+4]=z4+Z-Z}
  },
  // TPT state-variable filter. Solve both integrators at the current sample.
@@ -918,12 +968,14 @@ const div=[.5,1,2,3,4][R(p[2]*4)],r=R(p[0]*5);let hit=0;
   const s=x.st,ty=R(x.p[3]*3),a=x.p[4];
   if(s.ty<0)s.ty=ty;
   if(s.ty!=ty&&!s.fade){
-   s.ty=ty;s.mem.fill(0);s.f.fill(0);s.motor=s.x=s.lag=s.age=0;s.changed=true
+   s.ty=ty;s.mem.fill(0);s.pre.fill(0);s.f.fill(0);s.motor=s.x=s.lag=s.age=0;s.changed=true
   }
-  if(!a&&s.motor&&Math.abs(s.motor-s.lag)>.01){
+  if(!a&&x.p[5]<=.5&&s.motor&&Math.abs(s.motor-s.lag)>.01){
    s.old=s.motor;s.motor=s.lag;s.x=1
   }
-  if(s.ty||a||s.changed||s.x>0&&!Number.isInteger(s.old))colourDelay(e,x,n);
+  if(!x.p[5]&&s.pedal)s.pre.fill(0);
+  s.pedal=x.p[5];
+  if(s.ty||a||x.p[5]||s.changed||!Number.isInteger(s.lag)||s.x>0&&!Number.isInteger(s.old))colourDelay(e,x,n);
   else K.plainDelay(e,x,n);
   if(s.ty!=ty||s.fade<1)fadeType(e,x,n,ty)
  },
@@ -1212,7 +1264,9 @@ class PB extends AudioWorkletProcessor{
    by.set(n.id,x);x.n=n;
    if(n.kind=='Sampler'&&x.st.sampleKey!=n.sampleKey){x.st.sample=null;x.st.sampleKey=n.sampleKey}
    x.base.fill(.5);if(n.kind=='Steps')x.base.fill(1,8);if(n.kind=='FM')x.base[4]=.35;
-   if(n.kind=='Osc')x.base[10]=x.base[11]=0;if(n.kind=='ADSR')x.base[5]=x.base[6]=0;
+   if(n.kind=='Osc'){x.base[10]=x.base[11]=x.base[13]=0;x.base[12]=4/9}
+   if(n.kind=='Filter'||n.kind=='Delay')x.base[5]=0;
+   if(n.kind=='ADSR')x.base[5]=x.base[6]=0;
    if(n.kind=='Wavetable')x.base[9]=x.base[10]=0;if(n.kind=='Drum')x.base[4]=0;if(n.kind=='ZDF')x.base[6]=0;
    if(n.kind=='Delay'||n.kind=='Reverb')x.base[3]=x.base[4]=0;
    return x});
@@ -1255,7 +1309,9 @@ class PB extends AudioWorkletProcessor{
      if(x.n.linked&&x.mod.length)toneTargets(x);
      for(let i=0;i<x.paramCount;i++){
       if(p[i]===tg[i])continue;
-      const v=p[i]+(tg[i]-p[i])*.25,next=!tg[i]&&v<1e-9?0:v;
+      // Smooth hand movement across pointer events without slowing CV or note gates.
+      const manual=!(x.modMask>>i&1)&&(i==12&&x.kind=='Osc'&&!x.midi.length||!i&&p[5]&&(x.kind=='Filter'||x.kind=='Delay'));
+      const v=p[i]+(tg[i]-p[i])*(manual ? .075 : .25),next=!tg[i]&&v<1e-9?0:v;
       if(next!==p[i]){p[i]=next;x.smooth=true}
      }
      if(x.cutoff&&this.rail)x.smooth=true
