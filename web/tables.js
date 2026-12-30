@@ -1,6 +1,8 @@
 // build.py embeds shared wavetables and saturation curves in both scripts.
 const FILTER_TYPES=['Filter','Polivoks','ZDF','SEM'],MOD_TYPES=['Chorus','Phaser','Flanger'];
 const family=k=>FILTER_TYPES.includes(k)?FILTER_TYPES:MOD_TYPES.includes(k)?MOD_TYPES:null;
+// MIDI Pad bits run from the bottom row (C3) to the top (A3).
+const PAD_NOTES=[48,50,52,53,55,57];
 // Even indices retain the four original LFO shapes.
 const LFO_NAMES=['sine','saw up','tri','saw down','square','pulse 25%','random'];
 const lfoShape=(v,legacy)=>legacy?2*Math.round(v*3):Math.round(v*6);

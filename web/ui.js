@@ -1,6 +1,6 @@
 const N='C C# D D# E F F# G G# A A# B'.split(' '),MODES=['minor','major','dorian','phrygian','penta'],ECHO_TIMES=['1/64','1/32','1/16','1/16.','1/8','1/8.','1/4','1/4.','1/2','1/2.','1/1'],R=Math.round,W=170;
 const DEF={Euclid:'gen steps:1 hits:.45 shift:0 note:.5',Steps:'gen s1:.3 s2:0 s3:.5 s4:.3 s5:.65 s6:0 s7:.45 s8:.6 v1:.8 v2:.8 v3:.8 v4:.8 v5:.8 v6:.8 v7:.8 v8:.8',Subharm:'gen root:.35 sub1:.15 sub2:.3 rhyA:.3 rhyB:.45',Chords:'gen key:0 mode:0 ch1:0 ch2:.84 ch3:.34 ch4:.67 bars:0',
-Clip:'gen bars:.33',Wander:'gen key:0 mode:0 bars:.67 color:.6 spread:.5 move:.4',Shimmer:'fx size:.8 damp:.4 shimmer:.4 mod:.4 mix:.4 wide:.5',Drift:'mod rate:.25 depth:.5',Scale:'midi root:0 mode:0',Pitch:'midi semi:.75',Arp:'midi rate:.33 mode:0 oct:.5 gate:.5',Melorhythm:'midi hits:.6 shift:0 chance:1 melody:0 range:0',Caption:'note',Pan:'fx pan:.5',
+MidiPad:'gen',Clip:'gen bars:.33',Wander:'gen key:0 mode:0 bars:.67 color:.6 spread:.5 move:.4',Shimmer:'fx size:.8 damp:.4 shimmer:.4 mod:.4 mix:.4 wide:.5',Drift:'mod rate:.25 depth:.5',Scale:'midi root:0 mode:0 pitch:.5',Pitch:'midi semi:.75',Arp:'midi rate:.33 mode:0 oct:.5 gate:.5',Melorhythm:'midi hits:.6 shift:0 chance:1 melody:0 range:0',Caption:'note',Pan:'fx pan:.5',
 MidiMix:'midi mode:0 mix:.5 filtA:0 filtB:0 split:.5 semi:.5 chance:1 pitch:.5',Osc:'inst detune:.35 sub:.5 release:.3 level:.7 analog:.6 wave:.3333 morph:0 unison:.3333 voicing:0 glide:0 circuit:0 vintage:0 tone:0.4444444444444444 vco:0',Pad:'inst attack:.3 release:.5 detune:.5 bright:.45 analog:.6 shape:0 xmod:0 sub:0',FM:'inst ratio:.5 index:.35 release:.3 level:.7 analog:.35 feedback:0 fine:0 spread:0',Wavetable:'inst morph:0 detune:.5 release:.3 level:.7 analog:.4 table:.1 unison:0 spread:.3 voicing:0 vintage:0 aa:0',
 Drone:'inst tune:.3333 chord:.3333 beat:.25 volt:.5 shape:.5 mod:.4 attack:.4 release:.5 level:.6 hold:1',Papa:'inst pitch:.5 clock:.35 fm:.35 am:.3 noise:.1 sh:.3 decay:.3 level:.6 hold:0',Noise:'inst color:.35 decay:.3 level:.7 tone:.2',Sampler:'inst mode:0 slices:.48 level:.8',Drum:'inst hit:0 tune:.5 decay:.5 level:.8 type:0',
 ZDF:'fx cutoff:.5 reso:.35 drive:.3 spread:.08 bass:.55 slope:0 feedback:0',SEM:'fx cutoff:.5 reso:.35 drive:.3 spread:.08 mode:0 band:0',Filter:'fx cutoff:.4 reso:.35 drive:.3 env:.6 mode:0 ladder:0',Polivoks:'fx cutoff:.5 reso:.45 drive:.3 spread:.2 mode:0',Dist:'fx drive:.3 tone:.6 mix:.6',EQ:'fx low:.5 mid:.5 high:.5',Echo:'fx time:.5 sync:1 feedback:.42 lowcut:.15 highcut:.82 mod:.15 pingpong:.7 mix:.35',Chorus:'fx rate:.25 depth:.45 width:.65 mix:.35',Flanger:'fx rate:.25 depth:.55 feedback:.3 mix:.3',Phaser:'fx rate:.2 depth:.6 feedback:.2 mix:.35',Delay:'fx time:.3 fback:.45 wet:.35 type:0 analog:0 free:0',Reverb:'fx size:.8 damp:.4 wet:.4 type:0 analog:0',Utility:'fx gain:.5 mid:.5 side:.5 left:1 right:1',Mixer:'fx',
@@ -20,12 +20,12 @@ const shape=f=>Array.from({length:32},(_,i)=>f(i/32));
 for(const k in DEF){const[c,...a]=DEF[k].split(' ');DEF[k]=[c,a.map(s=>{const[n,v]=s.split(':');return[n,+v]})]}
 DEF.Mixer[1]=Array.from({length:16},(_,i)=>['in'+(i+1),.5]);
 // Menu heading, color and block order.
-const CAT={gen:['MIDI Generators','#e8b04b','Euclid Steps Clip Chords Wander Subharm'],midi:['MIDI FX','#e57f5a','Pitch Scale Arp MidiMix MidiSwitch MidiChopper Melorhythm'],
+const CAT={gen:['MIDI Generators','#e8b04b','Euclid Steps MidiPad Clip Chords Wander Subharm'],midi:['MIDI FX','#e57f5a','Pitch Scale Arp MidiMix MidiSwitch MidiChopper Melorhythm'],
  inst:['Instruments','#4abeb4','Osc FM Wavetable Noise Pad Drone Papa Drum Sampler'],fx:['Audio FX','#6c9be8','Filter EQ Delay Reverb Echo Chorus Dist Saturator Shimmer TimeWarp PitchShift Compressor TransientShaper BeatRepeat Mixer Pan Utility'],
  mod:['Modulation','#b284f0','LFO ADSR Drift Follow ReverseMod'],note:['','#8a93a6','Caption']};
 // Display names stay separate from serialized block kinds.
-const TITLE={Osc:'OSC',Clip:'MIDI Clip',Chords:'Camelot Chords',Wander:'Wander Chords',Polivoks:'Filter',ZDF:'Filter',SEM:'Filter',Chorus:'Mod FX',Phaser:'Mod FX',Flanger:'Mod FX',TransientShaper:'Transient Shaper',BeatRepeat:'Beat Repeat',MidiSwitch:'MIDI Switch'},title=k=>TITLE[k]||k;
-const INFO={Euclid:'Euclidean rhythm generator',Steps:'8-step note sequencer',Subharm:'Subharmonic polyrhythm sequencer',Chords:'Four-chord progression',Clip:'Piano-roll MIDI clip',Wander:'Evolving generative chords',Scale:'Snaps notes to a scale',Pitch:'Transposes notes',Arp:'Arpeggiator',Melorhythm:'Rhythmizes chords and plays melody patterns from them',MidiMix:'Combines two note streams',MidiChopper:'Re-rhythms and slices notes',Osc:'Tone runs without MIDI · 921B models the modular oscillator output',Pad:'Warm polyphonic pad',FM:'FM synth',Wavetable:'AA limits harmonics by pitch · Analog varies each voice',Drone:'Drone voice',Papa:'Chaotic experimental synth',Noise:'Noise voice',Sampler:'Sample player and slicer',Drum:'Choose a hit and a synthesized drum machine',SEM:'Two-pole zero-delay filter · LPF through notch to HPF, or band-pass',ZDF:'Zero-delay ladder · 4× oversampling · modulate cutoff with ADSR',Filter:'Moog · 904A keeps the channels aligned and lets resonance thin the bass',Polivoks:'Gritty Soviet-style filter',Dist:'Distortion',EQ:'Three-band equalizer',Echo:'Tape-style echo',Chorus:'Chorus · Phaser · Flanger',Flanger:'Flanger',Phaser:'Phaser',Delay:'Ping-pong delay · ms switches from tempo sync to free time',Reverb:'Spring, Plate, Dattorro or Convolution · OpenAIR tunnel and church',Utility:'Gain and mid/side tool',Mixer:'Mixes up to 16 inputs',TimeWarp:'Time and volume curves',PitchShift:'Audio pitch shifter',Compressor:'Compressor with sidechain',Shimmer:'Octave shimmer reverb',LFO:'Seven shapes · Offset shifts the modulation up or down',Follow:'Envelope follower',ADSR:'Note-triggered envelope · Hi-Res tracks filter cutoff within each block',ReverseMod:'Inverts and scales modulation',Drift:'Slow random modulation',Pan:'Stereo panner; modulate with LFO for auto-pan',Saturator:'Analog saturation: tube, tape, diode, transistor',TransientShaper:'Sharpens or softens attacks and tails',Caption:'Text comment box',BeatRepeat:'Live-style beat repeat with band-pass filter',MidiSwitch:'Switches up to 4 note inputs, with MIDI beat repeat'};
+const TITLE={MidiPad:'MIDI Pad',Osc:'OSC',Clip:'MIDI Clip',Chords:'Camelot Chords',Wander:'Wander Chords',Polivoks:'Filter',ZDF:'Filter',SEM:'Filter',Chorus:'Mod FX',Phaser:'Mod FX',Flanger:'Mod FX',TransientShaper:'Transient Shaper',BeatRepeat:'Beat Repeat',MidiSwitch:'MIDI Switch'},title=k=>TITLE[k]||k;
+const INFO={Euclid:'Euclidean rhythm generator',Steps:'8-step note sequencer',MidiPad:'Two bars, one beat per column. Drag to draw notes or chords, right-drag to erase.',Subharm:'Subharmonic polyrhythm sequencer',Chords:'Four-chord progression',Clip:'Piano-roll MIDI clip',Wander:'Evolving generative chords',Scale:'Snaps notes to a scale, then shifts by up to two octaves',Pitch:'Transposes notes',Arp:'Arpeggiator',Melorhythm:'Rhythmizes chords and plays melody patterns from them',MidiMix:'Combines two note streams',MidiChopper:'Re-rhythms and slices notes',Osc:'Tone runs without MIDI · 921B models the modular oscillator output',Pad:'Warm polyphonic pad',FM:'FM synth',Wavetable:'AA limits harmonics by pitch · Analog varies each voice',Drone:'Drone voice',Papa:'Chaotic experimental synth',Noise:'Noise voice',Sampler:'Sample player and slicer',Drum:'Choose a hit and a synthesized drum machine',SEM:'Two-pole zero-delay filter · LPF through notch to HPF, or band-pass',ZDF:'Zero-delay ladder · 4× oversampling · modulate cutoff with ADSR',Filter:'Moog · 904A keeps the channels aligned and lets resonance thin the bass',Polivoks:'Gritty Soviet-style filter',Dist:'Distortion',EQ:'Three-band equalizer',Echo:'Tape-style echo',Chorus:'Chorus · Phaser · Flanger',Flanger:'Flanger',Phaser:'Phaser',Delay:'Ping-pong delay · ms switches from tempo sync to free time',Reverb:'Spring, Plate, Dattorro or Convolution · OpenAIR tunnel and church',Utility:'Gain and mid/side tool',Mixer:'Mixes up to 16 inputs',TimeWarp:'Time and volume curves',PitchShift:'Audio pitch shifter',Compressor:'Compressor with sidechain',Shimmer:'Octave shimmer reverb',LFO:'Seven shapes · Offset shifts the modulation up or down',Follow:'Envelope follower',ADSR:'Note-triggered envelope · Hi-Res tracks filter cutoff within each block',ReverseMod:'Inverts and scales modulation',Drift:'Slow random modulation',Pan:'Stereo panner; modulate with LFO for auto-pan',Saturator:'Analog saturation: tube, tape, diode, transistor',TransientShaper:'Sharpens or softens attacks and tails',Caption:'Text comment box',BeatRepeat:'Live-style beat repeat with band-pass filter',MidiSwitch:'Switches up to 4 note inputs, with MIDI beat repeat'};
 const hint=n=>({midi:'Input: MIDI notes',inst:'Input: MIDI notes',fx:'Input: audio'}[cat(n)]||{ADSR:'Input: MIDI notes',Follow:'Input: audio',ReverseMod:'Input: modulation'}[n.kind])+(n.kind=='Compressor'?' (Follow = sidechain)':n.kind=='MidiMix'?' (A; lower port is B)':FILTER_TYPES.includes(n.kind)?' or MIDI notes (Moog envelope)':n.kind=='MidiSwitch'?' (up to 4, in connection order)':'');
 // Rewrap only when text changes.
 const NOTE_FONT='14px system-ui',wraps=new WeakMap();
@@ -184,7 +184,7 @@ const defaultRows=Object.fromEntries(Object.entries(DEF).map(([k,[,p]])=>[k,p.ma
 const freeRows=[12,...ORDER.Osc],freeOsc=n=>n.kind=='Osc'&&!patch.wires.some(w=>w[1]==n.id&&w.length==2);
 const rows=n=>freeOsc(n)?freeRows:n.kind=='BeatRepeat'?(n.view?[7,8,9,10,11,12,13,14]:[0,1,2,3,4,5,6,15]):ORDER[n.kind]||(n.kind=='Mixer'?Array.from({length:mixRows(n)},(_,i)=>i):n.kind=='Steps'?[0,1,2,3,4,5,6,7].map(i=>i+(n.view?8:0)):defaultRows[n.kind]);
 const cat=n=>DEF[n.kind][0],col=n=>CAT[cat(n)][1];
-const extraHeight=n=>n.kind=='LFO'?36:n.kind=='BeatRepeat'?90:n.kind=='MidiSwitch'?64:n.kind=='Chords'?110:n.kind=='TimeWarp'?92:(n.kind=='Compressor'||cat(n)=='mod'||n.kind=='EQ'||n.kind=='Echo'||n.kind=='Wavetable'||n.kind=='Sampler'?46:n.kind=='Clip'||n.kind=='Saturator'?64:n.kind=='TransientShaper'?46:0);
+const extraHeight=n=>n.kind=='MidiPad'?102:n.kind=='LFO'?36:n.kind=='BeatRepeat'?90:n.kind=='MidiSwitch'?64:n.kind=='Chords'?110:n.kind=='TimeWarp'?92:(n.kind=='Compressor'||cat(n)=='mod'||n.kind=='EQ'||n.kind=='Echo'||n.kind=='Wavetable'||n.kind=='Sampler'?46:n.kind=='Clip'||n.kind=='Saturator'?64:n.kind=='TransientShaper'?46:0);
 const GRID=10,grid=v=>Math.round(v/GRID)*GRID;
 // Keep LFO blocks at 180 px so saved layouts still fit.
 const rowStep=n=>n.kind=='LFO'?21:23;
@@ -276,6 +276,7 @@ function add(kind,x,y,preset=false){
  const p=DEF[kind][1].map(d=>d[1]);
  if(!preset&&(kind=='Wavetable'||kind=='ADSR'))p[detail[kind]]=1;
  const n={id:++id,kind,x,y,p};
+ if(kind=='MidiPad')n.pad=Array(8).fill(0);
  if(kind=='TimeWarp')n.curve=[shape(CURVES[0].Half),shape(CURVES[1].Full)];
  if(!preset&&toneBits[kind]){n.linked=toneBits[kind];p[4]*=.5}
  align(n);patch.nodes.push(n);send();return id
@@ -297,7 +298,16 @@ async function play(btn){
  try{await ac.audioWorklet.addModule(URL.createObjectURL(new Blob([src],{type:'text/javascript'})))}
  catch{await ac.audioWorklet.addModule('data:text/javascript,'+encodeURIComponent(src))}
  node=new AudioWorkletNode(ac,'pb',{outputChannelCount:[2]});an=ac.createAnalyser();node.connect(an).connect(ac.destination);
- node.port.onmessage=m=>{step=m.data[0];midi=Object.fromEntries(m.data[2]);live=Object.fromEntries(m.data[1])};send();ensureSamples();
+ ac.onstatechange=()=>{repaint=true;displayFrames=paintMs=busy=idle=0};
+ node.port.onmessage=({data})=>{
+  if(data[3]!=null)paceMeters(data[3]);
+  step=data[0];live=Object.fromEntries(data[1]);
+  // Preserve short note flashes when multiple reports share one display frame.
+  if(!reports)midi={};
+  for(const [id,value] of data[2])midi[id]=value;
+  reports++
+ };
+ send();ensureSamples();
 }
 function ensureSamples(){if(!node||!ac)return;for(const[id,key]of sampleReady)if(byId(id)?.sampleKey!=key)sampleReady.delete(id);for(const n of patch.nodes)if(n.kind=='Sampler'&&n.sampleKey&&sampleReady.get(n.id)!=n.sampleKey)pushSample(n.id,n.sampleKey)}
 async function pushSample(id,key){if(samplePending.get(id)==key||sampleReady.get(id)==key)return;const file=sampleAssets.get(key);if(!file||!node||!ac)return;samplePending.set(id,key);
@@ -310,7 +320,7 @@ async function loadSample(input){const file=input.files[0],n=byId(sampleTarget);
   const asset={name:file.name,data};sampleAssets.set(key,asset);n.sampleKey=key;n.sampleName=file.name;sampleReady.delete(n.id);send();if(ac)pushSample(n.id,key);commit()
  }catch{alert('Could not read the audio file')}}
 const mac=/Mac/.test(navigator.platform),secondary=e=>e.button==2||mac&&e.button==0&&e.ctrlKey;
-let space=false,lastX=0,lastY=0,wheelZoom;
+let space=false,lastX=innerWidth/2,lastY=innerHeight/2,wheelZoom;
 if(mac){
  const help=document.getElementById('help');
  help.querySelector('[data-nav]').innerHTML='<b>Two fingers</b> pan · pinch to zoom';
@@ -320,6 +330,26 @@ const world=e=>[(e.clientX-view.x)/view.z,(e.clientY-view.y)/view.z];
 const at=([x,y])=>patch.nodes.findLast(n=>x>=n.x&&x<=n.x+W&&y>=n.y&&y<=n.y+hh(n));
 const row=(n,[,y])=>rows(n)[Math.floor((y-paramTop(n))/rowStep(n))]??-1;
 const curveTop=n=>paramTop(n)+rows(n).length*rowStep(n);
+// The gap between bars belongs to neither cell. Bit zero is the lowest note.
+const padX=(n,c)=>n.x+30+16*c+(c>=4?4:0);
+function padCell(n,[x,y]){
+ const bar=x>=padX(n,4)?4:0,c=Math.floor((x-padX(n,bar))/16),r=5-Math.floor((y-curveTop(n))/16);
+ return c>=0&&c<4&&r>=0&&r<6?{c:c+bar,r}:null
+}
+function paintNotes(d,cell){
+ if(!cell)return;
+ const {c,r}=cell,{pad}=d.pad,prev=d.last||cell;
+ const steps=Math.max(1,Math.abs(c-prev.c),Math.abs(r-prev.r));
+ let changed=false;
+ // Interpolate fast drags, using the first cell to choose draw or erase.
+ for(let i=1;i<=steps;i++){
+  const col=R(prev.c+(c-prev.c)*i/steps),bit=1<<R(prev.r+(r-prev.r)*i/steps);
+  const next=d.erase?pad[col]&~bit:pad[col]|bit;
+  if(next!==pad[col]){pad[col]=next;changed=true}
+ }
+ d.last=cell;
+ if(changed)send()
+}
 // Beat Repeat maps horizontal motion to frequency and vertical motion to width.
 const inPad=(n,[x,y])=>x>=n.x+10&&x<=n.x+160&&y>=curveTop(n)+50&&y<=curveTop(n)+86;
 function xyPad(n,[x,y]){n.p[10]=Math.max(0,Math.min(1,(x-n.x-10)/150));n.p[11]=Math.max(0,Math.min(1,1-(y-curveTop(n)-50)/36));control(n)}
@@ -372,17 +402,24 @@ cv.onpointerdown=e=>{
  wheelZoom=null;lastX=e.clientX;lastY=e.clientY;
  menu.hidden=true;cv.setPointerCapture(e.pointerId);const p=mouse=world(e);
  if(e.button==1||space&&e.button==0){e.preventDefault();drag={pan:1};cv.style.cursor='grabbing';return}
+ const h=at(p);
+ if(h?.kind=='MidiPad'&&!from&&(secondary(e)||!e.button&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey)){
+  const cell=padCell(h,p);
+  if(cell){
+   drag={pad:h,erase:secondary(e)||!!(h.pad[cell.c]>>cell.r&1)};
+   paintNotes(drag,cell);return
+  }
+ }
  if(secondary(e)){
   if(from){from=null;return}
-  const h=at(p),i=h?row(h,p):-1,w=!h&&patch.wires.find(w=>hit(w,p));
+  const i=h?row(h,p):-1,w=!h&&patch.wires.find(w=>hit(w,p));
   sweep={x:e.clientX,y:e.clientY,last:p,h,i};
   if(h){if(i<0)kill(h)}else if(w)cut(w);
   else if(!e.altKey){sweep.menu=true;openMenu(e)}
   return
  }
  if(e.button)return;
- if(e.ctrlKey||e.metaKey||e.shiftKey){const h=at(p);if(!h){sel.clear();marquee=[p,p]}else if(e.shiftKey)flip(h);else drag={dup:h,p,x:e.clientX,y:e.clientY};return}
- const h=at(p);
+ if(e.ctrlKey||e.metaKey||e.shiftKey){if(!h){sel.clear();marquee=[p,p]}else if(e.shiftKey)flip(h);else drag={dup:h,p,x:e.clientX,y:e.clientY};return}
  if(from&&connect(p,h))return;
  const types=h&&family(h.kind);
  if(types){const i=tabIndex(h,p,h.y+35,types.length);if(i>=0){switchType(h,types[i]);return}}
@@ -415,6 +452,7 @@ cv.onpointermove=e=>{
  if(!drag||drag.output)return;
  if(drag.dup){if(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<5)return;const h=drag.dup;if(!sel.has(h.id)){sel.clear();sel.add(h.id)}
   const i=[...patch.nodes.filter(n=>sel.has(n.id))].indexOf(h),made=paste(copy(),mouse[0]-drag.p[0],mouse[1]-drag.p[1]);drag=moveNodes(made[i],mouse);return}
+ if(drag.pad)return paintNotes(drag,padCell(drag.pad,mouse));
  if(drag.curve){paint(drag,mouse);return}if(drag.xy){xyPad(drag.xy,mouse);return}
  if(drag.pan){view.x+=dx;view.y+=dy;mouse=world(e)}
  else if(drag.i!=null){const {n,i}=drag;setParam(n,i,amount(n,i)+dx/view.z/(e.shiftKey?1500:150));control(n)}
@@ -522,6 +560,14 @@ function advanceZoom(){
 }
 // On Windows contextmenu may fire over the newly opened menu after pointerup.
 addEventListener('contextmenu',e=>e.preventDefault());
+// Capture Tab before text editors or focused controls can move browser focus.
+addEventListener('keydown',e=>{
+ if(e.key!='Tab')return;
+ e.preventDefault();
+ if(e.repeat||rollId||drag||marquee||sweep||e.target.matches?.('input[type=text],textarea'))return;
+ wheelZoom=null;
+ openMenu({clientX:lastX,clientY:lastY})
+},true);
 // The canvas retains capture until release, even while the pointer is over the menu.
 const menuButton=e=>document.elementFromPoint(e.clientX,e.clientY)?.closest('#menu button');
 function openMenu(e){
@@ -601,7 +647,7 @@ function value(n,i){const v=amount(n,i),k=n.kind,name=DEF[k][1][i][0],pct=R(v*10
  if(k=='Steps')return i>7?R(v*100)+'%':v?note(36+R(v*36)):'rest';
  if(k=='Subharm')return i==0?note(36+R(v*36)):(i<3?'÷':'every ')+(1+R(v*7));
  if(k=='Chords')return i==0?N[R(v*11)*7%12]:i==1?MODES[R(v)]:i==6?1+R(v*3)+' bar':['I','II','III','IV','V','VI','VII'][R(v*6)];
- if(k=='Scale')return i?MODES[R(v*4)]:N[R(v*11)];
+ if(k=='Scale')return i==2?(R(v*48)-24)+' st':i?MODES[R(v*4)]:N[R(v*11)];
  if(k=='Arp'&&i<3)return i==0?1+R(v*3)+'/16':i==1?['up','down','updown','random'][R(v*3)]:1+R(v*2);
  if(k=='Melorhythm'&&i>2)return i==3?['off','up','down','alberti','converge','motif','random'][R(v*6)]:1+R(v*2)+' oct';
  if(k=='Melorhythm'&&i<2)return R(v*(i?15:16));
@@ -724,7 +770,7 @@ function preview(n){const x=n.x+10,y=curveTop(n),p=n.p,[v=0,e=0,att,gate,mod]=li
  stroke(l,col(n),1.5);dot(n.kind=='ADSR'?cx:x+e*75,level,3,'#fff')}
 const WT_PEAK=WT_NAMES.map((_,k)=>WT.subarray(k*2048,(k+1)*2048).reduce((m,v)=>Math.max(m,Math.abs(v)),0)),waveShown=new WeakMap();
 function wavePreview(n){const x=n.x+10,y=n.y+36+rows(n).length*23,T=WT_NAMES.length,to=wtPos(live[n.id]?.[4]||n.p);box(x,y,150,40,4,'#1c2028');
- // Interpolate between worklet updates at roughly 30 Hz.
+ // Smooth table changes across display frames.
  let pos=waveShown.get(n)??to;pos+=(to-pos)*.4;waveShown.set(n,pos);
  const a=pos|0,m=pos-a,A=a%T,B=(a+1)%T,k=17/(WT_PEAK[A]+(WT_PEAK[B]-WT_PEAK[A])*m),path=new Path2D();
  for(let i=0;i<=150;i++){const j=Math.round(i*2048/150)&2047;path.lineTo(x+i,y+20-(WT[A*2048+j]*(1-m)+WT[B*2048+j]*m)*k)}stroke(path,col(n),1.5)}
@@ -758,7 +804,20 @@ function switchView(n){const x=n.x+10,y=curveTop(n),src=inputs(n),[,i,rep,lit]=l
  g.font='10px system-ui';g.textAlign='left';for(let k=0;k<4;k++){const bx=x+k%2*76,by=y+(k>>1)*20,on=k==cur&&src[k];box(bx,by,74,18,4,on?col(n):'#1c2028');g.fillStyle=on?'#11141a':src[k]?'#dde':'#555e70';g.fillText(k+1+(src[k]?' '+title(byId(src[k][0]).kind):''),bx+5,by+9,56);if(on&&lit)dot(bx+67,by+9,3,'#fff')}
  box(x,y+43,150,18,4,'#1c2028');box(x,y+43,150*(rep?1:step/every%1),18,4,col(n)+(rep?'aa':'33'));g.fillStyle='#fff';g.textAlign='center';
  g.fillText(rep?'REPEAT '+value(n,5)+' ×'+rep:n.p[0]<.25?'manual':value(n,0)+' every '+value(n,2),x+75,y+52)}
-function drawNode(n){
+function midiPadView(n){
+ const y=curveTop(n),active=ac?.state=='running'?Math.floor(step/4)%8:-1;
+ g.font='10px system-ui';g.textAlign='right';g.fillStyle='#aab4c5';
+ g.fillText('2 bars',n.x+158,n.y+15);
+ for(let r=0;r<6;r++){
+  const top=y+(5-r)*16;
+  g.fillStyle='#aab4c5';g.fillText(note(PAD_NOTES[r]),n.x+24,top+7);
+  for(let c=0;c<8;c++){
+   const lit=n.pad[c]>>r&1;
+   box(padX(n,c),top,14,14,3,lit?(c==active?'#fff':col(n)):(c==active?'#66563d':'#1c2028'))
+  }
+ }
+}
+function drawNode(n,rowMask=-1){
  if(n.kind=='Caption'){const h=hh(n),a=lines(n);box(n.x,n.y,W,h,8,'#253449');box(n.x,n.y+8,3,h-16,2,'#91caff');g.textAlign='left';g.font=NOTE_FONT;g.fillStyle=n.text?'#c7e4ff':'#8eb2d4';a.forEach((t,i)=>g.fillText(t,n.x+13,n.y+h/2+(i-(a.length-1)/2)*22,W-23));return}
  box(n.x,n.y,W,hh(n),8,'#2d333f');g.textAlign='left';g.fillStyle=col(n);g.font='15px system-ui';g.fillText(title(n.kind),n.x+(midiIn(n)?22:14),n.y+15,n.kind=='Melorhythm'?80:134);
  if(midiIn(n))dot(n.x+13,n.y+15,3,midi[n.id]?'#fff':'#555e70');
@@ -778,7 +837,9 @@ function drawNode(n){
  if(n.kind=='BeatRepeat'){g.textAlign='right';g.font='11px system-ui';g.fillText(n.view?'TONE ⇄':'REPEAT ⇄',n.x+158,n.y+15)}
  if(n.kind=='Wander'){g.textAlign='right';g.fillText(['I','II','III','IV','V','VI','VII'][live[n.id]?.[1]|0],n.x+158,n.y+15)}
  g.font='12px system-ui';
- rows(n).forEach((i,r)=>{const y=paramTop(n)+r*rowStep(n);box(n.x+10,y,150,19,3,'#1c2028');const m=live[n.id]?.[4]?.[i];box(n.x+10,y,150*(m==null?amount(n,i):amount(n,i,m,true)),19,3,col(n)+'66');if(m!=null){g.fillStyle='#fff';g.fillRect(n.x+10+150*amount(n,i),y,1.5,19)}g.fillStyle='#fff';g.textAlign='left';g.fillText(DEF[n.kind][1][i][0],n.x+16,y+10);g.textAlign='right';g.fillText(value(n,i),n.x+154,y+10);
+ rows(n).forEach((i,r)=>{
+  if(!(rowMask>>r&1))return;
+  const y=paramTop(n)+r*rowStep(n);box(n.x+10,y,150,19,3,'#1c2028');const m=live[n.id]?.[4]?.[i];box(n.x+10,y,150*(m==null?amount(n,i):amount(n,i,m,true)),19,3,col(n)+'66');if(m!=null){g.fillStyle='#fff';g.fillRect(n.x+10+150*amount(n,i),y,1.5,19)}g.fillStyle='#fff';g.textAlign='left';g.fillText(DEF[n.kind][1][i][0],n.x+16,y+10);g.textAlign='right';g.fillText(value(n,i),n.x+154,y+10);
   if(patch.pins.some(q=>q[0]==n.id&&q[1]==i))dot(n.x+5,y+10,2.5,'#fff');
   if(n.kind=='Chords'&&i>1&&i<6)box(n.x+162,y,4,19,2,GRADE[link(chord(n.p,i-2),chord(n.p,(i-1)%4))][0]);
   if(n.kind=='Steps'&&Math.floor(step)%8==r){g.strokeStyle='#fff';g.lineWidth=1;g.strokeRect(n.x+10,y,150,19)}});
@@ -794,6 +855,7 @@ function drawNode(n){
  if(n.kind=='Echo')echoView(n);
  if(n.kind=='Wavetable')wavePreview(n);
  if(n.kind=='Sampler')samplerView(n);
+ if(n.kind=='MidiPad')midiPadView(n);
  if(n.kind=='Clip')clipView(n);
  if(n.kind=='MidiMix'){dot(n.x,n.y+34,6,col(n));g.fillStyle='#fff';g.textAlign='right';g.font='10px system-ui';g.fillText('A',n.x-9,n.y+15);g.fillText('B',n.x-9,n.y+34)}
  for(const o of[0,1])if(cat(n)!='note'&&(o||hasIn(n)))dot(n.x+o*W,n.y+15,6,col(n));
@@ -863,27 +925,104 @@ function mixer(){
  if(left.size){const d=group();for(const q of[...left])knob(d,q)}
 }
 mx.onpointerdown=()=>hold=1;addEventListener('pointerup',()=>hold=0);addEventListener('pointercancel',()=>hold=0);
-// A paused patch only needs repainting after edits or while a gesture is active.
-let repaint=true;
+// Retain the canvas itself at native resolution. During playback only the
+// scope, indicators, CV rows and moving previews need fresh pixels.
+// Round the clip outwards in device pixels to avoid accumulating edge alpha.
+function playbackRegions(k,w,h){
+ const path=new Path2D(),areas=[],visible=[],masks=new Map(),z=view.z;
+ function include(x,y,width,height){
+  const l=Math.floor(x*k)-1,t=Math.floor(y*k)-1,r=Math.ceil((x+width)*k)+1,b=Math.ceil((y+height)*k)+1;
+  path.rect(l,t,r-l,b-t);
+  areas.push([l/k,t/k,r/k,b/k])
+ }
+ include(0,h-180,w,180);
+ const modulated=new Set(patch.wires.filter(q=>q[2]>=0).map(q=>q[1]));
+ for(const n of patch.nodes){
+  const x=view.x+n.x*z,y=view.y+n.y*z,bottom=y+hh(n)*z;
+  if(x>w||y>h||x+W*z<-20||bottom<0)continue;
+  visible.push(n);
+  if(midiIn(n)||['Euclid','Subharm','Wander'].includes(n.kind))include(x,y,W*z,30*z);
+  if(modulated.has(n.id)||live[n.id]?.[4]||n.kind=='Steps')include(x,y+30*z,W*z,bottom-y-30*z);
+  else if(extraHeight(n)&&!['EQ','Echo','Sampler','Saturator'].includes(n.kind)){
+   const top=view.y+(curveTop(n)-6)*z;
+   include(x,top,W*z,bottom-top)
+  }
+ }
+ // Include stationary neighbors that overlap a live region. Replay in graph
+ // order with audio cables behind the nodes and modulation cables on top.
+ const nodes=visible.filter(n=>{
+  const x=view.x+n.x*z,y=view.y+n.y*z;
+  const right=x+(W+8)*z,bottom=y+(hh(n)+8)*z;
+  const touches=(top,end)=>areas.some(([l,t,r,b])=>right>=l&&end>=t&&x-20*z<=r&&top<=b);
+  if(!touches(y-8*z,bottom))return false;
+  // Skip formatting and drawing static labels outside the clip.
+  let mask=0;
+  if(n.kind!='Caption')rows(n).forEach((i,r)=>{
+   const top=view.y+(paramTop(n)+r*rowStep(n))*z;
+   if(touches(top-2*z,top+22*z))mask|=1<<r
+  });
+  masks.set(n,mask);return true
+ });
+ return {path,nodes,masks}
+}
+// Start at full speed. Two busy seconds step down, four comfortable ones
+// step back up. Leave room for twice the paint work before increasing FPS.
+let meterLevel=0,displayFrames=0,paintMs=0,busy=0,idle=0;
+// A background tab has no meaningful frame budget. Keep the last visible
+// rate so returning to the patch does not require several recovery windows.
+document.addEventListener('visibilitychange',()=>{
+ displayFrames=paintMs=busy=idle=0;
+ node?.port.postMessage({type:'meters',level:document.hidden?2:meterLevel});
+ repaint=true
+});
+function paceMeters(dsp){
+ if(document.hidden)return;
+ const fps=60>>meterLevel;
+ const slow=dsp>.62||paintMs>400||dsp+paintMs/1000>.85||displayFrames<fps*.72;
+ const spare=dsp<.48&&paintMs<160&&dsp+paintMs/500<.72&&displayFrames>fps*1.6;
+ busy=slow?busy+1:0;idle=spare?idle+1:0;
+ displayFrames=paintMs=0;
+ const next=busy>=2?Math.min(2,meterLevel+1):idle>=4?Math.max(0,meterLevel-1):meterLevel;
+ if(next==meterLevel)return;
+ meterLevel=next;busy=idle=0;
+ node.port.postMessage({type:'meters',level:meterLevel})
+}
+let repaint=true,reports=0,regions;
 for(const event of ['pointerdown','pointerup','wheel','keydown','dblclick','resize'])addEventListener(event,()=>repaint=true,{capture:true,passive:true});
 function draw(){
  requestAnimationFrame(draw);
+ if(ac?.state=='running')displayFrames++;
  if(wheelZoom)advanceZoom();
- if(!repaint&&!dirty&&!refresh&&!drag&&!from&&!marquee&&!rollId&&!ghosts.length&&ac?.state!='running')return;
- repaint=false;
+ const k=devicePixelRatio,w=innerWidth,h=innerHeight;
+ const resize=cv.width!=R(w*k)||cv.height!=R(h*k);
+ const full=resize||repaint||dirty||refresh||drag||from||marquee||ghosts.length;
+ if(!full&&!reports&&!rollId)return;
+ const started=performance.now();
+ if(!full&&!reports){drawRoll();paintMs+=performance.now()-started;return}
+ repaint=false;reports=0;
+ if(full)regions=null;
  if(dirty){
   index.clear();for(const n of patch.nodes)index.set(n.id,n);
   dirty=0;node?.port.postMessage(patch);if(node)ensureSamples()
  } // Post graph changes before drawing the canvas.
- const k=devicePixelRatio,w=innerWidth,h=innerHeight;
- if(cv.width!=R(w*k)||cv.height!=R(h*k)){cv.width=w*k;cv.height=h*k}
+ if(resize){cv.width=R(w*k);cv.height=R(h*k)}
+ if(!full){
+  regions??=playbackRegions(k,w,h);
+  g.save();g.resetTransform();g.clip(regions.path)
+ }
  g.setTransform(k,0,0,k,0,0);g.fillStyle='#1c2028';g.fillRect(0,0,w,h);
  if(an){const q=scope;an.getFloatTimeDomainData(q);g.strokeStyle='#4abeb466';g.lineWidth=1;g.beginPath();q.forEach((v,i)=>g.lineTo(i/q.length*w,h-70-v*60));g.stroke()}
  g.setTransform(k*view.z,0,0,k*view.z,k*view.x,k*view.y);g.textBaseline='middle';
  drawCables(false,w,h);
- for(const n of patch.nodes){const x=view.x+n.x*view.z,y=view.y+n.y*view.z;if(x>w||y>h||x+W*view.z<-20||y+hh(n)*view.z<0)continue;drawNode(n);if(sel.has(n.id)){g.strokeStyle='#fff';g.lineWidth=2;g.strokeRect(n.x-4,n.y-4,W+8,hh(n)+8)}}
+ for(const n of regions?.nodes??patch.nodes){
+  const x=view.x+n.x*view.z,y=view.y+n.y*view.z;
+  if(!regions&&(x>w||y>h||x+W*view.z<-20||y+hh(n)*view.z<0))continue;
+  drawNode(n,regions?.masks.get(n));
+  if(sel.has(n.id)){g.strokeStyle='#fff';g.lineWidth=2;g.strokeRect(n.x-4,n.y-4,W+8,hh(n)+8)}
+ }
  if(marquee){const[a,b]=marquee;g.strokeStyle='#fff8';g.lineWidth=1;g.strokeRect(a[0],a[1],b[0]-a[0],b[1]-a[1])}
  drawCables(true,w,h);
+ if(!full)g.restore();
  const t=performance.now();if(ghosts.length)ghosts=ghosts.filter(q=>t-q.t<130);
  for(const q of ghosts){const a=(t-q.t)/130;g.save();g.globalAlpha=1-a;
   if(q.n){const x=q.n.x+W/2,y=q.n.y+hh(q.n)/2;g.translate(x,y);g.scale(1+.25*a,1+.25*a);g.translate(-x,-y);drawNode(q.n)}else stroke(q.w,q.c,2.5+10*a);g.restore()}
@@ -893,6 +1032,7 @@ function draw(){
   else stroke(bez(from.x+W,from.y+15,...mouse),'#fff')
  }
  if(refresh&&!hold){mixer();refresh=0}if(rollId)drawRoll();
+ paintMs+=performance.now()-started
 }
 // Selection, clipboard and project files.
 const bpmUI=()=>{const b=document.querySelector('header input[type=range]');b.value=b.nextElementSibling.value=patch.bpm};
@@ -911,6 +1051,7 @@ function paste(json,dx,dy){const c=JSON.parse(json),map={};sel.clear();
 function save(){const keys=new Set(patch.nodes.map(n=>n.sampleKey).filter(Boolean)),samples=[...keys].map(key=>({key,...sampleAssets.get(key)})).filter(s=>s.data);const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({app:'patchbay',version:'/*VERSION*/',patch,samples,view})],{type:'application/json'}));a.download='patch.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),0)}
 async function openFile(input){const file=input.files[0];input.value='';if(!file)return;
  try{const d=JSON.parse(await file.text());for(const n of d.patch.nodes){if(n.kind=='Reverse')n.kind='ReverseMod';if(n.kind=='Rhythm')n.kind='Melorhythm';if(n.kind=='Mixer')while(n.p.length<16)n.p.push(.5);
+   if(n.kind=='MidiPad'&&!(Array.isArray(n.pad)&&n.pad.length==8&&n.pad.every(v=>Number.isInteger(v)&&v>=0&&v<64)))throw 0;
    if(n.kind=='TimeWarp'&&!(n.curve?.length==2&&n.curve.every(c=>Array.isArray(c)&&c.length==32&&c.every(v=>v>=0&&v<=1))))n.curve=[shape(CURVES[0].Half),shape(CURVES[1].Full)]}
   if(d.app!='patchbay'||!d.patch.nodes.every(n=>DEF[n.kind]))throw 0;for(const n of d.patch.nodes)if(n.kind=='Utility'&&n.p.length==4)n.p=[n.p[0],.5,n.p[1],n.p[2],n.p[3]];
   // A shape cable in an older project must still select the same four ranges.
