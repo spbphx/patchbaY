@@ -10,7 +10,11 @@ Open the downloaded file in a desktop browser with AudioWorklet support and pres
 
 To try a different arrangement, select the existing blocks and delete them. Right-click the canvas and choose **Patches**. Start with **Dub Techno: Undertow** for rhythm, **Ambient: Solar** for slowly shifting layers, or **IDM: Night Ferry** for a 112 BPM performance with layered oscillators, polyrhythmic percussion and 30 pinned controls.
 
-## Playing a patch · v1.1
+## New in v1.1.2
+
+**Core** gives the OSC saw a pitch-dependent curve and adds a little drift and noise as you move **Tone**. **OTA** lets the SEM filter ring at the start of a note, then softens sustained resonance. Both switches start on in new blocks. Saved patches and the 29 factory patches keep their previous settings.
+
+## Playing a patch
 
 In the collapsed **Master** panel, drag a knob vertically to play it. Hold **Shift** for fine adjustment. Click its name to edit it, drag the six dots onto another knob to swap them, or right-click the knob to center its block at the current zoom. Names and order travel with the project.
 
@@ -18,20 +22,22 @@ Try a **saw down** LFO on filter cutoff with **Sync** enabled and **Rate** set t
 
 ## Patch from scratch
 
-```text
-Steps ──┬── OSC ────────── SEM Filter ── Delay ── Reverb ── Master
-        └── ADSR ──────────┘ cutoff
-```
+Build a four-block bass line at **112 BPM**. Move the cursor to an empty spot and press **Tab** to add each block. Choose **Filter**, then click **SEM**.
 
-Click an output, then the destination block, or drag a cable between them. Connect the ADSR output directly to the filter's **cutoff** slider. Set a short attack, lower sustain and bring up **amount**. Move **Mode** from low-pass through notch to high-pass while the sequence plays. The last audio block in each chain feeds Master automatically.
+<img src="https://github.com/spbphx/patchbaY/releases/download/v1.1.2/patch-from-scratch.png" alt="Steps triggers OSC and ADSR. OSC feeds the SEM filter, and ADSR modulates its cutoff." width="680">
+
+1. Set **Steps** to `C3 · rest · G3 · D#3 · C3 · rest · A#3 · G3`. Connect its output to both **OSC** and **ADSR**.
+2. On **OSC**, select **saw**, set **unison** to 1 and **sub** to 23%. Connect the audio output to **SEM**. The filter feeds Master automatically.
+3. Drag a cable from the **ADSR** output to the **cutoff** slider on SEM. Start with **attack** at 3%, **decay** at 22%, **sustain** at 14%, **release** at 12% and **amount** at +48%.
+4. Set **cutoff** near 320 Hz and **reso** to 68%. Press **Play**. Switch **OTA** off and on to hear how it shapes the attack. Pin cutoff and resonance to Master with a right-click.
 
 ## The rack
 
-50 blocks and 29 built-in patches. Switch filter models inside **Filter**, or choose Chorus, Phaser or Flanger inside **Mod FX**.
+51 blocks and 29 built-in patches. Switch filter models inside **Filter**, or choose Chorus, Phaser or Flanger inside **Mod FX**.
 
 | Section | Blocks |
 | --- | --- |
-| Sequencing | MIDI Clip with piano roll, Steps, Euclid, Subharm, Camelot Chords, Wander Chords |
+| Sequencing | MIDI Pad, MIDI Clip with piano roll, Steps, Euclid, Subharm, Camelot Chords, Wander Chords |
 | Note processing | Scale, Pitch, Arp, Melorhythm, MIDI Mix, MIDI Chopper, MIDI Switch |
 | Instruments | OSC, FM, Wavetable, Pad, Drone, Papa, Noise, Drum, Sampler |
 | Filters | Moog Filter, ZDF Filter, SEM Filter, Polivok Filter |
@@ -54,7 +60,7 @@ The JavaScript engine runs inside an AudioWorklet at **96 kHz** with a **48 kHz*
 
 | Action | Gesture |
 | --- | --- |
-| Add a block or patch | Right-click empty space, or hold the button and release over a block |
+| Add a block or patch | Tab at the cursor, or right-click empty space and release over a block |
 | Snap / arrange | Click the magnet for 10 px snapping or right-click it to align the whole patch |
 | Undo / redo | Ctrl+Z / Ctrl+Shift+Z (⌘ on Mac) |
 | Pan / zoom | Space + drag / mouse wheel, or two-finger scroll / pinch on Mac |
@@ -66,6 +72,8 @@ The JavaScript engine runs inside an AudioWorklet at **96 kHz** with a **48 kHz*
 ## Build
 
 Run `python3 build.py` from the repository root to regenerate `patchbay.html` from `web/` and `VERSION`. Python's standard library is sufficient.
+
+For the audio path, start with `PB.process()` and `PB.block()` in [web/engine.js](web/engine.js). The file opens with the sample rates, buffer ownership and rounding rules. Each block keeps its state between render calls.
 
 ## Credits & permission
 

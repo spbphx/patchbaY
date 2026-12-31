@@ -9,8 +9,12 @@
 // reassociation, fused multiply-add and approximate reciprocals for null tests.
 // Long delay lines, wavetable storage and host output are deliberate f32 boundaries.
 // Keep the RNG call order too: later voices and sequencers share Math.random().
+// WASM boundary: keep the graph, parameter smoothing and scratch buffers resident.
+// Batch a host callback in one call, but advance notes and CV every BL samples.
+// Preserve Math.round ties toward positive infinity when mapping discrete controls.
 const SC=[[0,2,3,5,7,8,10],[0,2,4,5,7,9,11],[0,2,3,5,7,9,10],[0,1,3,5,7,8,10],[0,3,5,7,10]];
 const INST='Osc Pad FM Wavetable Noise Sampler Drum Drone Papa'.split(' ');
+const METERS=new Set('LFO ADSR Follow Drift ReverseMod Compressor TransientShaper Wander BeatRepeat MidiSwitch'.split(' '));
 const AU=INST.concat('Polivoks Filter ZDF SEM Dist Saturator EQ Echo Chorus Flanger Phaser Delay Reverb Utility Pan Mixer TimeWarp PitchShift Compressor TransientShaper Shimmer BeatRepeat'.split(' ')),R=Math.round,EX=Math.exp,SIN=Math.sin,MIN=Math.min,MAX=Math.max;
 const ECHO_DIV=[.25,.5,1,1.5,2,3,4,6,8,12,16];
 const readDelay=(d,i,n,k)=>{let q=i-k;if(q<0)q+=n;let a=q|0;const f=q-a;if(a>=n)a-=n;const b=a+1<n?a+1:0;return d[a]+(d[b]-d[a])*f};
@@ -60,6 +64,12 @@ function wetDry(s,p,n){
 // Local 2× up/downsampling for nonlinear blocks at 192 kHz.
 class Half{
  constructor(){this.a=new Float64Array(BL+5);this.b=new Float64Array(BL*2+10);this.o=new Float64Array(BL*2)}
+ // Only five input and ten output samples survive a block, even on short callbacks.
+ matches(h){return sameSamples(this.a,h.a,5)&&sameSamples(this.b,h.b,10)}
+ copyHistory(h){
+  for(let i=0;i<5;i++)this.a[i]=h.a[i];
+  for(let i=0;i<10;i++)this.b[i]=h.b[i]
+ }
  // Even with zero input, the interpolator and decimator can still emit a tail.
  quiet(x,n){
   for(let i=0;i<5;i++)if(this.a[i]!==0)return false;
@@ -67,6 +77,8 @@ class Half{
   for(let i=0;i<n;i++)if(x[i]!==0)return false;
   return true
  }
+ // Even samples are delayed copies. Pair symmetric taps for the odd phase,
+ // then reuse the same history layout when filtering back down.
  up(x,n){const a=this.a,o=this.o;a.set(x,5);
   for(let i=0;i<n;i++){o[2*i]=a[i+2];o[2*i+1]=(150*(a[i+2]+a[i+3])-25*(a[i+1]+a[i+4])+3*(a[i]+a[i+5]))*.00390625}
   a.copyWithin(0,n,n+5);return o}
@@ -74,9 +86,9 @@ class Half{
   for(let i=0;i<n;i++){const k=2*i;y[i]=.5*b[k+5]+(150*(b[k+4]+b[k+6])-25*(b[k+2]+b[k+8])+3*(b[k]+b[k+10]))*.001953125}
   b.copyWithin(0,2*n,2*n+10)}
 }
-// Analog biases the VCA to give positive and negative peaks different headroom
-// (even harmonics), then blends in a low shelf for body. Remove the bias at
-// rest and track residual DC. Even at zero depth the base VCA still saturates.
+// Analog on OSC, Pad, FM and Wavetable drives a biased VCA for even harmonics
+// and adds a low shelf for body. DC removal keeps the offset out of the mix.
+// At zero depth the original, symmetric VCA still rounds the peaks.
 function warm(buf,n,w,c,a,sr,hp=50){
  const drive=1+a*1.5,bias=.35*a,off=TH(bias),lo=900/sr,dc=hp/sr;
  let bass=w[c*2],mean=w[c*2+1];
@@ -143,27 +155,22 @@ const uniGain=(s,count,full)=>{for(let v=0;v<UNI;v++){const to=v<count?Math.sqrt
  const at=v<count?spread(v,count):s.off[v],o=first?at:s.off[v];s.o0[v]=o;s.off[v]=Math.abs(at-o)<1e-3?at:o+(at-o)*.1}};
 const spread=(v,count)=>count>1?MIN(1,v*2/(count-1)-1):0;
 const blamp=(t,d)=>{const u=1-(t<d?t/d:t>1-d?(1-t)/d:1);return u*u*u/6};
-// Zero-mean saw curvature and a square edge with slower overshoot decay.
+// Correct both pulse edges and remove the DC shift from pulse-width trim.
 const pulse=(t,d,pw)=>pw?(t<.5+pw?1:-1)-2*pw+blep(t,d)-blep(t<.5+pw?t+.5-pw:t-.5-pw,d)
  :(t<.5?1:-1)+blep(t,d)-blep((t<.5?t+.5:t+.5-1),d);
-// Circuit bends the saw without adding DC and rounds square edges with
-// a fast and a slow pole. Their difference adds a short overshoot.
-// Share one band-limited pulse between the ideal wave and the edge model.
-function shapeAt(t,d,W,pw,c,s,q,k){
- let v=W[1]?W[1]*(2*t-1-blep(t,d)):0;
- if(W[0])v+=W[0]*sn(t);
- if(W[2])v+=W[2]*(1-4*Math.abs(t-.5)+8*d*(blamp(t,d)-blamp((t<.5?t+.5:t+.5-1),d)));
- const u=W[3]?pulse(t,d,pw):0;
- if(W[3])v+=W[3]*.7*u;
- if(c){
-  if(W[1])v+=c*W[1]*(t*(1-t)-1/6)*1.25;
-  if(W[3]){
-   const e=s.edge,i=q+SLOTS*UNI;
-   const a=e[q]+=k*(u-e[q]),b=e[i]+=.18*k*(a-e[i]);
-   v+=.7*W[3]*c*(a+.14*(a-b)-u)
-  }
- }
+// Circuit bends the saw without adding DC.
+function curveSaw(v,t,d,bend,c,weight){
+ // Keep the reset height constant. BLAMP corrects the change in slope.
+ const q=t*(1-t)-1/6;
+ if(bend)v+=bend*q+(bend+1.25*c*weight)*2*d*blamp(t,d);
+ if(c)v+=c*weight*q*1.25;
  return v
+}
+// The fast pole rounds the edge. Its difference from the slow pole adds overshoot.
+function pulseEdge(v,u,weight,c,s,q,k){
+ const e=s.edge,i=q+SLOTS*UNI;
+ const a=e[q]+=k*(u-e[q]),b=e[i]+=.18*k*(a-e[i]);
+ return v+.7*weight*c*(a+.14*(a-b)-u)
 }
 // Compensate the BLEP's upper-octave droop before the modular output rolls off.
 function vcoOutput(buf,n,s,c,mix){
@@ -175,9 +182,32 @@ function vcoOutput(buf,n,s,c,mix){
  }
  b[o]=a+Z-Z;b[o+1]=d+Z-Z
 }
+// OSC Core rolls off the top octave after the VCA and optional 921B stage.
+// Cascade the sections in order of increasing Q to limit internal peaks.
+function coreOutput(buf,n,s,c,mix){
+ const b=s.rc,h=s.poles,o=c*6,step=(mix-s.core)/n;
+ let a=b[o],d=b[o+1],e=b[o+2],f=b[o+3],g=b[o+4],l=b[o+5],m=s.core;
+ for(let i=0;i<n;i++){
+  const x=buf[i],u=h[0]*x,y=u+a,v=h[3]*y,z=v+e,w=h[6]*z,out=w+g;
+  a=2*u+d+h[1]*y;d=u-h[2]*y;
+  e=2*v+f+h[4]*z;f=v-h[5]*z;
+  g=2*w+l+h[7]*out;l=w-h[8]*out;
+  m+=step;buf[i]=x+m*(out-x)
+ }
+ b[o]=a+Z-Z;b[o+1]=d+Z-Z;b[o+2]=e+Z-Z;b[o+3]=f+Z-Z;b[o+4]=g+Z-Z;b[o+5]=l+Z-Z
+}
 function oscState(sr,id){
  const t=Math.tan(Math.PI*16300/sr),r=1/(1+t/.98+t*t);
+ const g=Math.tan(Math.PI*14500/sr),poles=new Float64Array(9);
+ // 0.25 dB Chebyshev passband, normalized to unity at DC.
+ const u=Math.asinh(1/Math.sqrt(10**.025-1))/6;
+ for(let i=0;i<3;i++){
+  const t=(2*i+1)*Math.PI/12,x=g*Math.sinh(u)*Math.cos(t),y=g*Math.cosh(u)*Math.sin(t),
+   d=x*x+y*y,a=1/(1+2*x+d);
+  poles.set([d*a,2*(1-d)*a,(1-2*x+d)*a],3*i)
+ }
  return {...synth(id),ph:phases(0),step:new Float64Array(UNI),sp:0,edge:new Float64Array(SLOTS*UNI*2),
+  poles,rc:new Float64Array(12),core:0,seed:(id|0)||1,flutter:0,lastTone:-1,subStep:0,
   W:new Float64Array(4).fill(-1),T:new Float64Array(4),vco:new Float64Array(4),b0:t*t*r,a1:2*(1-t*t)*r,a2:(1-t/.98+t*t)*r}
 }
 // Two low voices and three high voices as in Solar.
@@ -231,6 +261,13 @@ function sweepCut(e,n,sr,oct,limit,start,ladder=false,out=e.sweep){
   // at its exact knot, not the slightly rounded end of the previous ramp.
   const i=j>>3;
   if(!i||e.knots[i]!==e.knots[i-1])b=prewarp(e.knots[i],oct,sr,limit,ladder);
+  // A flat run needs one fill. Compare exact coefficients so a shallow sweep
+  // still accumulates the same rounded increments as the active path.
+  if(a===b){
+   const from=j*scale;
+   while(j+8<n&&e.knots[(j>>3)+1]===e.knots[i])j+=8;
+   out.fill(b,from,MIN(n,j+8)*scale);continue
+  }
   const len=MIN(8,n-j)*scale,d=(b-a)/len;
   for(let k=0;k<len;k++)out[j*scale+k]=a+=d;
   a=b
@@ -242,11 +279,15 @@ function sameSamples(a,b,n){
  for(let i=0;i<n;i++)if(a[i]!==b[i])return false;
  return true
 }
-// One Newton step for OTA loss proportional to bp - soft(bp).
+// One Newton step. Bias skews the loss without shifting the zero crossing.
 // Keep both divisions in f64. Rounding the reciprocal changes the feedback state.
-function semBand(a,b,f,k,u){
+function semBand(a,b,f,k,u,bias){
  const D=1+f*(k+f),base=(a+f*(u-b))/D,r=1/Math.sqrt(1+base*base);
+ if(bias)return base-.72*f*(base+bias)*(1-r)/(D+.72*f*(1-(1-bias*base)*r*r*r));
  return base-.72*f*base*(1-r)/(D+.72*f*(1-r*r*r))
+}
+function semHigh(u,lp,bp,k,bias){
+ return u-lp-k*bp-.72*(bias?(bp+bias)*(1-1/Math.sqrt(1+bp*bp)):bp-soft(bp))
 }
 // Fade only the wet path when switching models.
 function fadeType(e,x,n,ty){
@@ -276,6 +317,8 @@ function stereoTap(s,i,lag,at){
  t[at]=hermite(A[a],A[j],A[c],A[r],f);
  t[at+1]=hermite(B[a],B[j],B[c],B[r],f)
 }
+// The three tape heads share the moving transport. Read each stereo pair
+// once, then weight the shorter taps differently to spread the echoes.
 function delayHeads(s,i,time){
  stereoTap(s,i,time,0);
  if(s.ty!=2)return;
@@ -314,6 +357,7 @@ function colourDelay(e,x,n){
   const al=il[j],ar=ir[j],u=(al+ar)*.5;
   if(ty==1){
    z[0]+=(Math.abs(l)-z[0])*leak;z[1]+=(Math.abs(r)-z[1])*leak;
+   // Scale clock bleed with the detected signal so the BBD breathes without a steady idle tone.
    const clock=.00045*sn((e.t+j)*MIN(17500,6200/sec)/sr);
    l=(l+clock*z[0])*MIN(2,.05+z[0]*1.45);r=(r+clock*z[1])*MIN(2,.05+z[1]*1.45)
   }
@@ -566,8 +610,12 @@ function kitDrum(e,x,n){
   L[j]=carry+amp*soft(out*drive);carry*=s.fade;
   env*=fall;sw*=drop;edge*=click
  }
- x.R.set(L);s.a=env<1e-5?null:a;s.ph=ph;s.ph2=ph2;s.env=env;s.sw=sw;s.edge=edge;
- s.seed=seed;s.lo=lo;s.hi=hi;s.bp=bp;s.ring=ring;s.snap=snap;s.carry=carry
+ x.R.set(L);s.a=env<1e-5?null:a;s.ph=ph;s.ph2=ph2;s.env=env;
+ // On long kicks the click and retrigger tails can stall at subnormal values.
+ // Flush only those auxiliary decays, leaving the body and noise stream intact.
+ s.sw=sw<1e-300?0:sw;s.edge=edge<1e-300?0:edge;s.snap=snap<1e-300?0:snap;
+ s.carry=Math.abs(carry)<1e-300?0:carry;
+ s.seed=seed;s.lo=lo;s.hi=hi;s.bp=bp;s.ring=ring
 }
 // Allocate buffers at load time to keep the render loop allocation-free.
 const INIT={
@@ -582,7 +630,7 @@ const INIT={
  Drum:(sr,id)=>({model:0,seed:(id*2654435761|0)||1,fade:EX(-2300/sr),carry:0,
   metal:Float64Array.of(.11,.76,.39,.2,.9,.42),inc:new Float64Array(6)}),
  Sampler:()=>({sample:null,sampleKey:undefined,voices:Array.from({length:8},()=>({pos:0,end:0,step:1,level:1,fade:0,active:0})),held:new Float64Array(8),count:0,next:0}),
- SEM:()=>({h:[new Half,new Half],z:new Float64Array(8),band:-1}),
+ SEM:()=>({h:[new Half,new Half],z:new Float64Array(8),band:-1,load:0}),
  ZDF:()=>({h:[new Half,new Half],z:new Float64Array(14),loop:new Float64Array(4),q:-1,m:0}),
  Filter:()=>({e:0,g:0,f:-1,dr:0,z:new Float64Array(10),ac:new Float64Array(8)}),
  Dist:()=>({f:new Float64Array(2),h:[new Half,new Half]}),
@@ -748,12 +796,19 @@ const K={
  // Instruments. Keep oscillator phase in cycles and time constants in seconds
  // until conversion at the actual internal rate. Pitch drift updates per block.
  Osc(e,x,n){
-  const{p,st:s,L,R:Q}=x,{sr}=e,vco=p[13],free=!x.midi.length,g=free||e.g,poly=!free&&p[8]>.5;
+  const{p,st:s,L,R:Q}=x,{sr}=e,vco=p[13],core=p[14],free=!x.midi.length,g=free||e.g,poly=!free&&p[8]>.5;
+  let motion=0;
   if(free){
-   s.l=1;s.vg.fill(0);s.vg[0]=1;s.vn[0]=toneNote(p[12])
-  }else{if(g)s.l=e.nt.l;voices(s,e,poly)}
+   // Split hand smoothing over two poles. CV keeps its original bandwidth.
+   let tone=p[12];
+   if(core&&s.lastTone>=0){
+    if(!(x.modMask&4096))tone+=.875*core*(s.lastTone-tone);
+    motion=MIN(1,Math.abs(tone-s.lastTone)*sr*4/n)
+   }
+   s.lastTone=tone;s.l=1;s.vg.fill(0);s.vg[0]=1;s.vn[0]=toneNote(tone)
+  }else{s.lastTone=-1;if(g)s.l=e.nt.l;voices(s,e,poly)}
   mute(x);
-  if(!g&&silent(s)){s.ve.fill(0);s.e=0;s.w.fill(0);if(vco)s.vco.fill(0);return}
+  if(!g&&silent(s)){s.ve.fill(0);s.e=0;s.w.fill(0);if(vco)s.vco.fill(0);if(s.core){s.rc.fill(0);s.core=0}return}
   const ka=1-EX(-1/(.005*sr)),kr=1-EX(-1/((.02+p[2]*p[2]*2)*sr)),amp=p[3]*.35*(s.l??1),sh=p[4]*.18,decay=.99995**n,kick=.05*Math.sqrt(n);
   // Combine wave and morph into four weights once per block.
   const a=R(p[5]*3),m=p[6],W=s.W,T=s.T,first=W[0]<0;T.fill(0);T[a]+=1-m;T[(a+1)%4]+=m;
@@ -763,11 +818,24 @@ const K={
   if((free||vco)&&count==1)s.dr[0]=vco ? .9*sn((.25+s.trim[0].speed)*e.t/sr)*MIN(1,p[4]*25) : 0;
   else for(let v=0;v<count;v++)s.dr[v]=s.dr[v]*decay+rnd()*kick;
   const vintage=p[11],circuit=p[10],edge=circuit?1-EX(-105000/sr):0;
+  // Core bends the saw more at high pitch to model capacitor charging.
+  // Faster Tone sweeps add correlated pitch flutter and faint contact noise.
+  // A local RNG keeps the movement independent of the patch sequencers.
+  let seed=s.seed,tune=1;
+  if(core){
+   seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;
+   s.flutter+=.32*(seed/2147483648-s.flutter);
+   tune+=core*(.00014+.007*motion)*s.flutter
+  }
   const glide=free?0:p[9]*p[9]*.35,to=s.vn[0];s.gl=glide<1e-4||s.gl<0?to:to+(s.gl-to)*EX(-n/(glide*sr));
+  // Keep weights local across voices. Skip zero-weight waves, but compute
+  // the pulse only once when both the mixer and the edge model need it.
+  const sine=W[0],saw=W[1],tri=W[2],square=W[3];
   for(let i=0;i<SLOTS;i++){if(!slotEnv(s,i,ka,kr,n,vintage))continue;const f=hz(!poly&&!i?s.gl:s.vn[i],e),E=s.E;
    for(let v=0;v<UNI;v++){let u=s.g0[v];const u1=s.ug[v];if(!u&&!u1)continue;
     const q=i*UNI+v,t=s.trim[q],pw=vintage*t.pulse,bias=sh+vintage*t.bias,
-     off=s.off[v],target=f*2**((off*p[0]*25+s.dr[v])/1200)/sr*(vintage?1+vintage*drift(t,e.t/sr):1),du=(u1-u)/n,dp=(s.o0[v]-off)*.25/n;
+     off=s.off[v],target=f*2**((off*p[0]*25+s.dr[v])/1200)/sr*(vintage?1+vintage*drift(t,e.t/sr):1)*tune,du=(u1-u)/n,dp=(s.o0[v]-off)*.25/n,
+     bend=core*saw*(.08+MIN(.38,8*target));
     let ph=s.ph[q],pan=.5-s.o0[v]*.25,d=free&&!i?s.step[v]||target:target;
     const dd=(target-d)/n;if(!i)s.step[v]=target;
     // Increment before sampling. The ramp endpoints and phase convention
@@ -775,7 +843,13 @@ const K={
     for(let j=0;j<n;j++){
      d+=dd;ph+=d;if(ph>=1)ph-=1;
      u+=du;pan+=dp;
-     const wave=shapeAt(ph,d,W,pw,circuit,s,q,edge);
+     let wave=saw?saw*(2*ph-1-blep(ph,d)):0;
+     if(sine)wave+=sine*sn(ph);
+     if(tri)wave+=tri*(1-4*Math.abs(ph-.5)+8*d*(blamp(ph,d)-blamp(ph<.5?ph+.5:ph+.5-1,d)));
+     const sq=square?pulse(ph,d,pw):0;
+     if(square)wave+=square*.7*sq;
+     if(saw&&(circuit||bend))wave=curveSaw(wave,ph,d,bend,circuit,saw);
+     if(circuit&&square)wave=pulseEdge(wave,sq,square,circuit,s,q,edge);
      const w=(wave-bias*(wave*wave-.333))*E[j]*u;
      L[j]+=w*pan;Q[j]+=w*(1-pan)
     }
@@ -783,20 +857,41 @@ const K={
    }
   }
   // The sub follows the lowest held pitch in poly mode, with its own gate.
-  const d=hz(poly?s.sn:s.gl,e)*.5/sr,gate=g?1:0,k=gate?ka:kr,pt=poly?.6:1,pg0=s.pg<0?pt:s.pg,dpg=(pt-pg0)*.25/n;let ph=s.sp,env=s.e,pg=pg0;
+  const target=hz(poly?s.sn:s.gl,e)*.5/sr*tune,gate=g?1:0,k=gate?ka:kr,pt=poly?.6:1,pg0=s.pg<0?pt:s.pg,dpg=(pt-pg0)*.25/n;
+  let ph=s.sp,env=s.e,pg=pg0,d=free&&core&&s.subStep?s.subStep:target;
+  // Core ramps sub pitch with the main oscillator. Gate noise with the same
+  // envelope so a released MIDI voice can still reach exact silence.
+  const dd=(target-d)/n,noise=core*(.00036+.00048*motion)/2147483648;
+  s.subStep=target;
   for(let i=0;i<n;i++){
-   ph+=d;if(ph>=1)ph-=1;
+   d+=dd;ph+=d;if(ph>=1)ph-=1;
    env+=(gate*1.2-env)*k;if(env>1)env=1;
    pg+=dpg;
-   const sub=p[1]?pulse(ph,d,0)*p[1]*env:0;
+   let sub=p[1]?pulse(ph,d,0)*p[1]*env:0;
+   if(core){seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;sub+=seed*noise*env}
    L[i]=(L[i]*pg+sub)*amp;Q[i]=(Q[i]*pg+sub)*amp
   }
   s.sp=ph;s.e=env;s.pg=Math.abs(pt-pg)<1e-3?pt:pg;
   const hp=(free?12:50)*(1-vco)+6*vco;
-  warm(L,n,s.w,0,p[4],sr,hp);warm(Q,n,s.w,1,p[4],sr,hp);
-  if(vco){vcoOutput(L,n,s,0,vco);vcoOutput(Q,n,s,1,vco)}
-  else if(s.vcoOn)s.vco.fill(0);
-  s.vcoOn=vco
+  // A single centered voice can share the output stages once all stereo tails match.
+  const w=s.w,b=s.vco,rc=s.rc,filter=core||s.core;
+  let mono=count==1&&w[0]===w[2]&&w[1]===w[3]&&b[0]===b[2]&&b[1]===b[3]&&sameSamples(L,Q,n);
+  // Equal inputs alone cannot collapse stereo. Copy all output histories back
+  // after a shared pass so the next unison change can split immediately.
+  if(mono&&filter)for(let i=0;i<6;i++)if(rc[i]!==rc[i+6]){mono=false;break}
+  warm(L,n,w,0,p[4],sr,hp);
+  if(vco)vcoOutput(L,n,s,0,vco);else if(s.vcoOn)b.fill(0);
+  if(filter)coreOutput(L,n,s,0,core);
+  if(mono){
+   Q.set(L);w[2]=w[0];w[3]=w[1];b[2]=b[0];b[3]=b[1];
+   if(filter)rc.copyWithin(6,0,6)
+  }else{
+   warm(Q,n,w,1,p[4],sr,hp);
+   if(vco)vcoOutput(Q,n,s,1,vco);
+   if(filter)coreOutput(Q,n,s,1,core)
+  }
+  s.vcoOn=vco;s.seed=seed;s.core=core;
+  if(!core&&filter)rc.fill(0)
  },
  // Three panned saws per pitch. Analog adds independent random walk and
  // quadratic asymmetry. The plain saw path avoids a second edge and FM lookup.
@@ -813,8 +908,8 @@ const K={
   for(let i=0;i<n;i++){env+=(g*1.2-env)*k;if(env>1)env=1;l+=(L[i]-l)*a;r+=(Q[i]-r)*a;L[i]=l*env*amp;Q[i]=r*env*amp}
   s.f[0]=l;s.f[1]=r;s.e=env;warm(L,n,s.w,0,p[4],sr);warm(Q,n,s.w,1,p[4],sr)
  },
- // Phase modulation. Feedback depends on the previous modulator sample,
- // so only the second carrier can run independently. Mono shares the VCA state.
+ // FM Analog drifts the carrier and modulator together to preserve their ratio.
+ // Feedback depends on the previous modulator sample. Mono shares the VCA state.
  FM(e,x,n){
   const{p,st:s,L,R:Q}=x,{sr,g}=e;if(g){s.n=e.ns[0];s.l=e.nt.l}if(!g&&s.e<1e-5){s.e=0;s.w.fill(0);mute(x);return}
   const inc=hz(s.n??60,e)*(1+wander(s.dr,0)*p[4]*.00058)/sr,mi=inc*2**(p[0]*4-2+p[6]*p[6]*.06),idx=p[1]*10/6.283185307,k=1-EX(-1/((g?.007:.01+p[2]*3)*sr)),amp=p[3]*.28*(s.l??1);
@@ -825,8 +920,9 @@ const K={
   s.cp=cp;s.c2=c2;s.mp=mp;s.y=y;s.e=env;warm(L,n,s.w,0,p[4],sr);
   if(wide)warm(Q,n,s.w,1,p[4],sr);else{Q.set(L);s.w[2]=s.w[0];s.w[3]=s.w[1]}
  },
- // Interpolate phase and table position separately. AA removes upper partials
- // before they fold. Filtering the output cannot recover that separation.
+ // Wavetable AA crossfades to tables with fewer harmonics as pitch rises.
+ // The faster stereo voice sets the limit so neither side folds across Nyquist.
+ // Analog adds common pitch wander plus per-voice tuning and cubic coloration.
  Wavetable(e,x,n){
   const{p,st:s,L,R:Q}=x,{sr,g}=e,poly=p[8]>.5;if(g)s.l=e.nt.l;voices(s,e,poly);mute(x);
   if(!g&&silent(s)){s.ve.fill(0);s.w.fill(0);return}
@@ -969,7 +1065,8 @@ const K={
   const cv=e.fast?sweepCut(e,n,sr,s.e*p[3]*5,.22,start):null;
   if(cv)s.f=cv[n-1];
   // Nonlinear zero-delay transistor ladder (mystran method).
-  // 904A: matched tuning, inverting output and no resonance-dependent bass makeup.
+  // 904A matches L/R tuning, leaves more input headroom and inverts the output.
+  // AC coupling in the feedback loop lets resonance thin the bass naturally.
   const ladder=p[5],head=1-.45*ladder,q=p[1]*4.3,dv=.6+p[2]*p[2]*6,
    norm=1.2/Math.sqrt(MAX(1,dv))/head*(1-.14*ladder*MAX(0,1-q*.3))*(1-2*ladder),drive=dv*head*(1+q*.25*(1-ladder)),hi=p[4]>.5,z=s.z,
    ac=s.ac,inK=115/sr,outK=22.6/sr,loopK=88.6/sr;
@@ -998,15 +1095,23 @@ const K={
  // TPT state-variable filter. Interleave independent L/R integrators so the CPU
  // can overlap two chains of square roots and divides without changing either.
  SEM(e,x,n){
-  const {p,st:s}=x,sr=e.sr*2,N=n*2,z=s.z,k=.105+1.895*(1-p[1])**2,
+  const {p,st:s}=x,sr=e.sr*2,N=n*2,z=s.z,ota=p[6],skew=ota*(.1+.15*p[2]),
+   damping=(1-p[1])**2,k=.105+1.895*damping-ota*p[1]*p[1]*(.042+1.55*damping),
    drive=1+4*p[2]*p[2],gain=1/Math.sqrt(drive),bias=soft(.065),
    lpMix=MIN(1,2-2*p[4]),hpMix=MIN(1,2*p[4]),band=p[5]>.5?1:0,slew=1-EX(-3300/sr);
+  // SEM OTA skews the feedback loss for even harmonics. Band-pass energy
+  // slowly increases damping, letting attacks ring before sustained peaks soften.
+  // Both channels share this bias current to preserve the stereo image.
+  const follow=ota?1-EX(-135/sr):0,depth=.85*ota*p[1];
+  let load=ota?s.load:0;
   // Per-channel state: band integrator, low integrator, cutoff, biased input.
   const left=s.h[0],right=s.h[1],spread=p[3]*.28;
   const toL=e.fast&&z[2]||prewarp(p[0],-spread,sr,.16,false),
         toR=e.fast&&z[6]||(spread?prewarp(p[0],spread,sr,.16,false):toL);
   let aL=z[0],bL=z[1],fL=z[2]||toL,prevL=z[2]?z[3]:.065,
       aR=z[4],bR=z[5],fR=z[6]||toR,prevR=z[6]?z[7]:.065,m=s.band<0?band:s.band;
+  // The channels may share a coefficient ramp even with different audio.
+  // Their starting cutoff and spread must agree, also after a stereo sweep.
   const cvL=e.fast?sweepCut(e,n,sr,-spread,.16,fL):null,
         cvR=e.fast?(spread||fL!==fR?sweepCut(e,n,sr,spread,.16,fR,false,e.sweepR):cvL):null;
 
@@ -1014,13 +1119,14 @@ const K={
   // Advance cutoff through rests so the next attack sees the correct coefficient.
   if(aL===0&&bL===0&&aR===0&&bR===0&&prevL===.065&&prevR===.065&&m===band&&
      (cvL||fL===toL&&fR===toR)&&left.quiet(e.il,n)&&right.quiet(e.ir,n)){
+   // With zero band energy the OTA detector decays analytically over the skipped samples.
    z[2]=cvL?cvL[N-1]:fL;z[6]=cvR?cvR[N-1]:fR;
-   z[3]=z[7]=.065;s.band=m;mute(x);return
+   z[3]=z[7]=.065;s.band=m;s.load=load?load*EX(-135*N/sr)+Z-Z:0;mute(x);return
   }
   // A centered mono source can share one solve only after both channels
   // agree on the integrators, ADAA input, cutoff and both FIR histories.
   if(!spread&&fL===fR&&aL===aR&&bL===bR&&prevL===prevR&&
-     sameSamples(e.il,e.ir,n)&&sameSamples(left.a,right.a,5)&&sameSamples(left.b,right.b,10)){
+     sameSamples(e.il,e.ir,n)&&left.matches(right)){
    const L=left.up(e.il,n);
    let area=Math.sqrt(1+prevL*prevL);
    for(let j=0;j<N;j++){
@@ -1028,16 +1134,16 @@ const K={
     m+=(band-m)*slew;
     const raw=L[j]*drive+.065,S=Math.sqrt(1+raw*raw),u=(raw+prevL)/(S+area)-bias;
     prevL=raw;area=S;
-    const bp=semBand(aL,bL,fL,k,u),lp=bL+fL*bp;
+    const loss=k+depth*load,bp=semBand(aL,bL,fL,loss,u,skew),lp=bL+fL*bp;
+    if(ota)load+=follow*(MIN(.36,bp*bp)-load);
     aL=2*bp-aL;bL=2*lp-bL;
-    const hp=hpMix?u-lp-k*bp-.72*(bp-soft(bp)):0;
+    const hp=hpMix?semHigh(u,lp,bp,loss,skew):0;
     L[j]=((lp*lpMix+hp*hpMix)*(1-m)+bp*m)*gain
    }
    z[0]=z[4]=aL+Z-Z;z[1]=z[5]=bL+Z-Z;z[2]=z[6]=fL;z[3]=z[7]=prevL;
-   s.band=m;left.down(x.L,n);
+   s.band=m;s.load=load+Z-Z;left.down(x.L,n);
    // Stereo may resume on the very next sample.
-   for(let i=0;i<5;i++)right.a[i]=left.a[i];
-   for(let i=0;i<10;i++)right.b[i]=left.b[i];
+   right.copyHistory(left);
    x.R.set(x.L);return
   }
   const L=left.up(e.il,n),Q=right.up(e.ir,n);
@@ -1051,23 +1157,26 @@ const K={
    const rawL=L[j]*drive+.065,SL=Math.sqrt(1+rawL*rawL),uL=(rawL+prevL)/(SL+areaL)-bias,
          rawR=Q[j]*drive+.065,SR=Math.sqrt(1+rawR*rawR),uR=(rawR+prevR)/(SR+areaR)-bias;
    prevL=rawL;areaL=SL;prevR=rawR;areaR=SR;
-   const bpL=semBand(aL,bL,fL,k,uL),lpL=bL+fL*bpL,
-         bpR=semBand(aR,bR,fR,k,uR),lpR=bR+fR*bpR;
+   const loss=k+depth*load,bpL=semBand(aL,bL,fL,loss,uL,skew),lpL=bL+fL*bpL,
+         bpR=semBand(aR,bR,fR,loss,uR,skew),lpR=bR+fR*bpR;
+   if(ota)load+=follow*(MIN(.36,(bpL*bpL+bpR*bpR)*.5)-load);
    aL=2*bpL-aL;bL=2*lpL-bL;
    aR=2*bpR-aR;bR=2*lpR-bR;
    // Pure LP needs neither high-pass saturation nor its extra square root.
-   const hpL=hpMix?uL-lpL-k*bpL-.72*(bpL-soft(bpL)):0,
-         hpR=hpMix?uR-lpR-k*bpR-.72*(bpR-soft(bpR)):0;
+   const hpL=hpMix?semHigh(uL,lpL,bpL,loss,skew):0,
+         hpR=hpMix?semHigh(uR,lpR,bpR,loss,skew):0;
    L[j]=((lpL*lpMix+hpL*hpMix)*(1-m)+bpL*m)*gain;
    Q[j]=((lpR*lpMix+hpR*hpMix)*(1-m)+bpR*m)*gain
   }
   z[0]=aL+Z-Z;z[1]=bL+Z-Z;z[2]=fL;z[3]=prevL;
   z[4]=aR+Z-Z;z[5]=bR+Z-Z;z[6]=fR;z[7]=prevR;
-  s.band=m;left.down(x.L,n);right.down(x.R,n)
+  s.band=m;s.load=load+Z-Z;left.down(x.L,n);right.down(x.R,n)
  },
  ZDF(e,x,n){
   // Seven f64 values per channel: four pole states, previous G, biased
   // input and its primitive. The AC return has two more values per channel.
+  // ZDF saturates each pole before it drives the next. Solve resonance at
+  // the current sample to keep its tuning stable as cutoff moves.
   const {p,st:s}=x,sr=e.sr*2,N=n*2,q=p[1]*4.24,drive=1+4*p[2]*p[2],gain=1/Math.sqrt(drive),
    comp=1+p[4]*q*.55,mode=p[5]>.5?1:0,slew=1-EX(-1800/sr),z=s.z,fb=p[6],
    lo=fb?1-EX(-145/sr):0,hi=fb?1-EX(-54000/sr):0;
@@ -1089,6 +1198,8 @@ const K={
    s.q=k;s.m=m;mute(x);return
   }
 
+  // The two channels are independent SIMD lanes. Successive samples depend
+  // on the corrected pole states, so parallelizing across time changes the loop.
   const L=left.up(e.il,n),Q=right.up(e.ir,n),bias=soft(.09);
   let aL=z[0],bL=z[1],dL=z[2],rL=z[3],prevL=z[5],areaL=z[6],
       aR=z[7],bR=z[8],dR=z[9],rR=z[10],prevR=z[12],areaR=z[13];
@@ -1156,12 +1267,17 @@ const K={
   const ty=s.ty,[f,F]=SAT[ty],tape=ty==1,g1=32**p[1];
   let peak=0;for(let i=0;i<n;i++)peak=MAX(peak,Math.abs(il[i]),Math.abs(ir[i]));
   s.env+=(MIN(1,peak*g1)-s.env)*(1-EX(-n/(.03*sr)));
-  const b1=SAT_BIAS[ty]+(ty==0?.25*s.env:0),off1=f(b1),c1=satGain(ty,g1,b1),m1=p[3]*s.fade,o1=16**(p[4]-.5);
+  // Loudness calibration only depends on the curve, drive and current bias.
+  const b1=SAT_BIAS[ty]+(ty==0?.25*s.env:0),off1=f(b1),
+   c1=!reset&&s.g===g1&&s.b===b1?s.c:satGain(ty,g1,b1),m1=p[3]*s.fade,o1=16**(p[4]-.5);
   if(reset){s.b=b1;s.off=off1;s.c=c1;z.fill(0);z[0]=z[8]=b1;z[1]=z[9]=F(b1)}
   if(s.g<0){s.g=g1;s.m=m1;s.o=o1}
   const N=2*n,dg=(g1-s.g)/N,db=(b1-s.b)/N,doff=(off1-s.off)/N,dc=(c1-s.c)/N,dm=(m1-s.m)/N,d_o=(o1-s.o)/N;
   const ke=1-EX(-6.283*3000/w),kh=1-EX(-6.283*110/w),kl=1-EX(-6.283*35/w),kd=6.283*8/w,kt=1-EX(-6.283*800/w),lo=10**((.5-p[2])*.6),hi=10**((p[2]-.5)*.6);
-  for(let c=0;c<2;c++){const h=s.h[c],buf=h.up(c?ir:il,n),o=c*8;
+  // A centered drum can share the entire ADAA solve after both tails match.
+  let mono=z[16]===z[17]&&sameSamples(il,ir,n)&&s.h[0].matches(s.h[1]);
+  if(mono)for(let i=0;i<8;i++)if(z[i]!==z[i+8]){mono=false;break}
+  for(let c=0;c<(mono?1:2);c++){const h=s.h[c],buf=h.up(c?ir:il,n),o=c*8;
    let u1=z[o],F1=z[o+1],pre=z[o+2],de=z[o+3],bh=z[o+4],bl=z[o+5],d0=z[o+6],tl=z[o+7],v1=z[16+c],g=s.g,b=s.b,of=s.off,k=s.c,m=s.m,out=s.o;
    for(let i=0;i<N;i++){g+=dg;b+=db;of+=doff;k+=dc;m+=dm;out+=d_o;const v=buf[i];let a=v;
     if(tape){pre+=(v-pre)*ke;a=2*v-pre} // Tape pre-emphasis drives highs harder before complementary de-emphasis.
@@ -1175,6 +1291,9 @@ const K={
     const dry=(v+v1)*.5;v1=v;buf[i]=(dry+(y-dry)*m)*out}
    h.down(c?x.R:x.L,n);
    z[o]=u1;z[o+1]=F1;z[o+2]=pre+Z-Z;z[o+3]=de+Z-Z;z[o+4]=bh+Z-Z;z[o+5]=bl+Z-Z;z[o+6]=d0+Z-Z;z[o+7]=tl+Z-Z;z[16+c]=v1}
+  // Restore both FIR tails, all eight nonlinear and tone states, and the dry delay.
+  // A stereo transient in the next block must see exactly the same past.
+  if(mono){s.h[1].copyHistory(s.h[0]);z.copyWithin(8,0,8);z[17]=z[16];x.R.set(x.L)}
   s.g=g1;s.b=b1;s.off=off1;s.c=c1;s.m=m1;s.o=o1
  },
  // Relative envelope differences track transients. A 12 ms hold prevents bass ripple.
@@ -1451,9 +1570,9 @@ const K={
   s.l=l1;s.r=r1
  },
  Mixer(e,x){x.L.set(e.il);x.R.set(e.ir)},
- // Circuit remembers residual capacitor charge. A retrigger rises faster
- // toward a lower peak, and release depends on level. This softens repeated
- // attacks without introducing random timing or changing the note gate.
+ // ADSR Circuit models capacitor charge in both normal and Hi-Res modes.
+ // Residual charge speeds up retriggers and lowers the peak. Level-dependent
+ // attack and release soften repeated notes without changing the note gate.
  ADSR(e,x,n){
   const{p,st:s}=x,{sr,g}=e;const c=p[5];s.e??=0;
   if(g&&!s.g){s.a=1;s.charge=s.e}s.g=g;
@@ -1526,8 +1645,9 @@ function outputStage(e,n){
   z[2*c]=bass+Z-Z;z[2*c+1]=lp+Z-Z
  }
 }
-// Expand linked controls before smoothing. Existing projects keep their individual
-// targets until the corresponding control is edited. CV remains normalized.
+// Linked Analog doubles the panel depth. OSC also bends ramps, shapes pulse
+// edges and varies voice trims. Wavetable shares the trims. Pad has its own drift.
+// Expand after CV so old patches retain separate values until the first edit.
 function toneTargets(x){
  const t=x.tg,b=x.base,mod=x.modMask,linked=x.n.linked;
  if(linked&1){
@@ -1564,7 +1684,7 @@ class Block{
 const meterClock=globalThis.performance?.now?globalThis.performance:globalThis.Date;
 class PB extends AudioWorkletProcessor{
  constructor(o){super();this.dec=[new Float64Array(62+BL),new Float64Array(62+BL)];this.dc=new Float64Array(2);this.s=[];this.q=[];this.map=new Map();this.t=0;this.c=0;this.posted=0;this.bpm=112;this.sr=sampleRate*2;
-  this.meterPeriod=sampleRate/64;this.renderMs=0;this.renderFrames=0;
+  this.meters=[];this.meterPeriod=sampleRate/64;this.renderMs=0;this.renderFrames=0;
   this.knots=new Float64Array(BL/8);this.sweep=new Float64Array(BL*2);this.sweepR=new Float64Array(BL*2);
   this.sumL=new Float64Array(BL);this.sumR=new Float64Array(BL);this.zero=new Float64Array(BL);this.ml=new Float64Array(BL);this.mr=new Float64Array(BL);
   this.sag=this.circuit=this.jitter=this.rail=this.power=0;this.iron=new Float64Array(4);this.clockSeed=48271;this.lastL=this.lastR=0;
@@ -1608,44 +1728,73 @@ class PB extends AudioWorkletProcessor{
    by.set(n.id,x);x.n=n;
    if(n.kind=='Sampler'&&x.st.sampleKey!=n.sampleKey){x.st.sample=null;x.st.sampleKey=n.sampleKey}
    x.base.fill(.5);if(n.kind=='Steps')x.base.fill(1,8);if(n.kind=='FM')x.base[4]=.35;
-   if(n.kind=='Osc'){x.base[10]=x.base[11]=x.base[13]=0;x.base[12]=4/9}
+   if(n.kind=='Osc'){x.base[10]=x.base[11]=x.base[13]=x.base[14]=0;x.base[12]=4/9}
+   if(n.kind=='SEM')x.base[6]=0;
    if(n.kind=='Filter'||n.kind=='Delay')x.base[5]=0;
    if(n.kind=='ADSR')x.base[5]=x.base[6]=0;
    if(n.kind=='Wavetable')x.base[9]=x.base[10]=0;if(n.kind=='Drum')x.base[4]=0;if(n.kind=='ZDF')x.base[6]=0;
    if(n.kind=='Delay'||n.kind=='Reverb')x.base[3]=x.base[4]=0;
    return x});
+  // Only topology changes invalidate execution order. Retaining blocks by id and
+  // kind keeps oscillator phase and effect tails alive across panel edits.
   const shape=JSON.stringify([wires,nodes.map(n=>[n.id,n.kind])]),same=shape===this.shape;this.shape=shape;
-  for(const x of this.s){if(x.kind=='Clip')x.notes=[...(x.n.notes||[])].sort((a,b)=>a[2]-b[2]);if(same)continue;const w=wires.filter(w=>w[1]==x.id&&by.has(w[0]));
-   x.in=w.filter(w=>w.length<3).map(w=>by.get(w[0]));// Later modulators lag one block to preserve existing LFO-driven rhythms.
-   x.audio=x.in.filter(c=>c.au);x.midi=x.in.filter(c=>!c.au);
-   x.cutoff=x.kind=='Filter'||x.kind=='Polivoks'||x.kind=='ZDF'||x.kind=='SEM';x.cvLag=0;
-   x.dep=w.filter(w=>!(w[2]>=0)||this.s.indexOf(by.get(w[0]))<this.s.indexOf(x)).map(w=>by.get(w[0]));
-   const mods=w.filter(w=>w[2]>=0);x.mod=[...new Set(mods.map(w=>w[2]))].map(j=>[j,mods.filter(w=>w[2]==j).map(w=>by.get(w[0])),0]);
-   x.modMask=0;for(const m of x.mod)if(m[0]<16){x.paramCount=MAX(x.paramCount,m[0]+1);x.modMask|=1<<m[0]}
-   x.b=by.get(w.find(w=>w[2]<0)?.[0]);
-   x.master=x.au&&!wires.some(w=>w.length<3&&w[0]==x.id&&by.get(w[1])?.au)}
-  for(const x of this.s)this.params(x,x.n.p);
-  if(!same)this.q=order(this.s);
+  if(!same){
+   for(let i=0;i<this.s.length;i++){
+    const x=this.s[i];x.index=i;x.in=[];x.audio=[];x.midi=[];x.mod=[];x.dep=[];x.b=undefined;
+    x.master=x.au;x.modMask=0;x.cvLag=0;
+    x.cutoff=x.kind=='Filter'||x.kind=='Polivoks'||x.kind=='ZDF'||x.kind=='SEM'
+   }
+   // One pass preserves mixer and CV summation order. Later modulators still lag one block.
+   for(const w of wires){
+    const source=by.get(w[0]),x=by.get(w[1]),i=w[2];
+    if(!source||!x)continue;
+    if(!(i>=0)||source.index<x.index)x.dep.push(source);
+    if(w.length<3){
+     x.in.push(source);(source.au?x.audio:x.midi).push(source);
+     if(x.au)source.master=false
+    }else if(i<0)x.b??=source;
+    else if(i>=0){
+     let m=x.mod.find(m=>m[0]===i);
+     if(!m){m=[i,[],0];x.mod.push(m)}
+     m[1].push(source);
+     if(i<16){x.paramCount=MAX(x.paramCount,i+1);x.modMask|=1<<i}
+    }
+   }
+  }
+  for(const x of this.s){
+   if(x.kind=='Clip')x.notes=[...(x.n.notes||[])].sort((a,b)=>a[2]-b[2]);
+   this.params(x,x.n.p)
+  }
+  if(!same){
+   this.q=order(this.s);
+   // Cache report membership with the graph. Hot MIDI pulses are collected
+   // separately because a note can arrive on any input, including MidiMix B.
+   this.meters=this.s.filter(x=>x.mod.length||METERS.has(x.kind))
+  }
  }
  block(n){
   const{sumL:il,sumR:ir,ml,mr}=this,pos=(this.t+1)*this.bpm/15/this.sr;this.pos=pos;this.st=Math.floor(pos);this.fr=pos-this.st;ml.fill(0);mr.fill(0);
+  // Continue smoothing after the last master knob reaches zero. Only bypass
+  // once the internal depths have settled, avoiding a discontinuity.
   if(this.master||this.sag||this.circuit||this.jitter){
    const a=this.master;
    this.sag=approach(this.sag,a?.[0]||0);this.circuit=approach(this.circuit,a?.[1]||0);this.jitter=approach(this.jitter,a?.[2]||0);
-   // Sag uses the previous block's smoothed stereo load. Loud attacks pull
-   // pitch and filter cutoff down together, then recover as the mix decays.
+   // Master Sag models a shared supply rail. The previous block's smoothed
+   // stereo load pulls pitch and cutoff down on loud attacks, then recovers.
    this.rail=this.sag*MIN(.002,this.power*.004)
   }
   for(const x of this.q){
    const p=x.p,tg=x.tg;this.fast=false;
+   // Settled controls skip the parameter loop. Modulation and rail sag can
+   // move targets without a UI message, so they must wake it independently.
    if(x.smooth||x.mod.length||x.cutoff&&this.rail){
     if(x.cutoff)tg[0]=x.base[0];
     for(const m of x.mod){
      const i=m[0],src=m[1];let a=0,detail=false;
      for(let j=0;j<src.length;j++){a+=src[j].v;if(src[j].detail)detail=true}a/=src.length;
      if(!i&&x.cutoff&&detail)cutoffCV(this,x,src,n);
-     // Circuit compresses large CV swings and slows edges like a loaded input.
-     // Hi-Res cutoff has a separate lag at its faster update rate.
+     // Master Circuit softens large CV swings and slews edges like a loaded jack.
+     // It also offsets pitch tracking in hz() and colors the bus in outputStage().
      if(this.circuit){const v=a/(1+.08*a*a);m[2]+=.84*(v-m[2]);a+=this.circuit*(m[2]-a)}
      // Repeat is a gate. Bipolar LFOs cross its midpoint at zero.
      if(i==10&&x.kind=='MidiSwitch'){
@@ -1663,7 +1812,7 @@ class PB extends AudioWorkletProcessor{
       if(p[i]===tg[i])continue;
       // Smooth hand movement across pointer events without slowing CV or note gates.
       const manual=!(x.modMask>>i&1)&&(i==12&&x.kind=='Osc'&&!x.midi.length||!i&&p[5]&&(x.kind=='Filter'||x.kind=='Delay'));
-      const v=p[i]+(tg[i]-p[i])*(manual ? .075 : .25),next=!tg[i]&&v<1e-9?0:v;
+      const v=p[i]+(tg[i]-p[i])*(manual ? .075+(i==12?.05*p[14]:0) : .25),next=!tg[i]&&v<1e-9?0:v;
       if(next!==p[i]){p[i]=next;x.smooth=true}
      }
      if(x.cutoff&&this.rail)x.smooth=true
@@ -1699,8 +1848,8 @@ class PB extends AudioWorkletProcessor{
   }
   if(this.circuit)outputStage(this,n);
   if(this.jitter){
-   // Jitter varies the fractional delay by a small, shared random amount.
-   // Fast edges move most. Keeping the clock common avoids stereo wander.
+   // Master Jitter varies fractional delay to model clock error on fast edges.
+   // Both channels share a clock. FM and Wavetable also use converter() above.
    let l=this.lastL,r=this.lastR,z=this.clockSeed;
    for(let j=0;j<n;j++){
     z^=z<<13;z^=z>>>17;z^=z<<5;
@@ -1745,15 +1894,19 @@ class PB extends AudioWorkletProcessor{
   // Only meter traffic changes rate. Control and audio clocks never move.
   this.renderFrames+=len;
   this.renderMs+=MIN(2000*len/sampleRate,MAX(0,(meterClock?.now()??0)-start));
+  // Count host frames here, not oversampled kernel samples. The UI can lower
+  // the message rate without changing control resolution or render latency.
   if((this.posted+=len)>=this.meterPeriod){this.posted=0;const live=[];
    let load=null;
    if(this.renderFrames>=sampleRate){
     load=this.renderMs*sampleRate/(1000*this.renderFrames);
     this.renderMs=this.renderFrames=0
    }
-   for(const x of this.s)if(x.mod.length||x.kind=='LFO'||x.kind=='ADSR'||x.kind=='Follow'||x.kind=='Drift'||x.kind=='ReverseMod'||x.kind=='Compressor'||x.kind=='TransientShaper'||x.kind=='Wander'||x.kind=='BeatRepeat'||x.kind=='MidiSwitch')
+   for(const x of this.meters)
     live.push([x.id,[x.v,x.kind=='LFO'?x.st.ph:x.st.e,x.st.a,x.st.g,x.mod.length?x.p:0]]);
-   this.port.postMessage([this.t*this.bpm/15/this.sr,live,this.s.filter(x=>x.hot).map(x=>{x.hot=0;return[x.id,x.kind=='Arp'?[x.held,x.note.n[0]]:1]}),load])}
+   const midi=[];
+   for(const x of this.s)if(x.hot){x.hot=0;midi.push([x.id,x.kind=='Arp'?[x.held,x.note.n[0]]:1])}
+   this.port.postMessage([this.t*this.bpm/15/this.sr,live,midi,load])}
   return true;
  }
 }
