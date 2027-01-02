@@ -2,17 +2,19 @@
 
 **A modular synthesizer in a single HTML file.** Draw a signal path, sequence a bass line, or let a patch play itself. Everything runs locally in your browser.
 
-[Download patchbay.html](https://github.com/spbphx/patchbaY/releases/latest/download/patchbay.html) · [Releases](https://github.com/spbphx/patchbaY/releases) · [Changelog](CHANGELOG.md)
+[Try patchbaY](https://spbphx.github.io/patchbaY/) · [Download patchbay.html](https://github.com/spbphx/patchbaY/releases/latest/download/patchbay.html) · [Releases](https://github.com/spbphx/patchbaY/releases) · [Changelog](CHANGELOG.md)
 
 ## First sound
 
-Open the downloaded file in a desktop browser with AudioWorklet support and press **Play**. The **Ambient Pad** patch is already connected. Right-click a slider to pin it to **Master**, then collapse the mixer to play the patch with just those knobs.
+Open the [web app](https://spbphx.github.io/patchbaY/) or download the standalone file, then press **Play**. The **Ambient Pad** patch is already connected. Right-click a slider to pin it to **Master**, then collapse the mixer to play the patch with just those knobs.
 
 To try a different arrangement, select the existing blocks and delete them. Right-click the canvas and choose **Patches**. Start with **Dub Techno: Undertow** for rhythm, **Ambient: Solar** for slowly shifting layers, or **IDM: Night Ferry** for a 112 BPM performance with layered oscillators, polyrhythmic percussion and 30 pinned controls.
 
-## New in v1.1.2
+## New in v1.1.3
 
-**Core** gives the OSC saw a pitch-dependent curve and adds a little drift and noise as you move **Tone**. **OTA** lets the SEM filter ring at the start of a note, then softens sustained resonance. Both switches start on in new blocks. Saved patches and the 29 factory patches keep their previous settings.
+The rack now has **59 block types** and **30 built-in patches**. New OSC controls include PWM, continuous pitch, Sync, Ring, linear FM, a Voyager saw and an experimental hardware-style model. Filters support note tracking, cutoff FM and an optional post-filter VCA. **Expression** shapes velocity and sends CV; **Shaper** draws looping or triggered envelopes. New effects include MultiSat, OTT, Redux, Erosion, Amp & Cabinet and Resonator. OSC Core and SEM OTA are enabled on new blocks; older patches keep their settings.
+
+The **DSP settings** panel offers Original, 96 max and 48 max profiles, plus per-group processing rates. Lower rates reduce CPU use and may add aliasing. Output remains 48 kHz. Contextual tooltips explain parameters, controls and signal routing.
 
 ## Playing a patch
 
@@ -33,16 +35,16 @@ Build a four-block bass line at **112 BPM**. Move the cursor to an empty spot an
 
 ## The rack
 
-51 blocks and 29 built-in patches. Switch filter models inside **Filter**, or choose Chorus, Phaser or Flanger inside **Mod FX**.
+59 blocks and 30 built-in patches. Switch filter models inside **Filter**, or choose Chorus, Phaser or Flanger inside **Mod FX**.
 
 | Section | Blocks |
 | --- | --- |
 | Sequencing | MIDI Pad, MIDI Clip with piano roll, Steps, Euclid, Subharm, Camelot Chords, Wander Chords |
-| Note processing | Scale, Pitch, Arp, Melorhythm, MIDI Mix, MIDI Chopper, MIDI Switch |
+| Note processing | Scale, Pitch, Arp, Melorhythm, Expression, MIDI Mix, MIDI Chopper, MIDI Switch |
 | Instruments | OSC, FM, Wavetable, Pad, Drone, Papa, Noise, Drum, Sampler |
 | Filters | Moog Filter, ZDF Filter, SEM Filter, Polivok Filter |
-| Tone & dynamics | EQ, Dist, Saturator, Compressor, Transient Shaper |
-| Space & time | Delay, Echo, Reverb, Shimmer, Chorus, Flanger, Phaser, TimeWarp, Pitch Shift, Beat Repeat |
+| Tone & dynamics | EQ, Dist, Saturator, MultiSat, Compressor, OTT, Transient Shaper, Shaper, Amp & Cabinet, Resonator |
+| Space & time | Delay, Echo, Reverb, Shimmer, Chorus, Flanger, Phaser, TimeWarp, Pitch Shift, Beat Repeat, Redux, Erosion |
 | Modulation | LFO, ADSR, Drift, Follow, Reverse Mod |
 | Routing & notes | Mixer, Pan, Utility, Caption |
 
@@ -50,10 +52,11 @@ Drum synthesizes kick, snare, hat, clap, tom and percussion. **Type** selects th
 
 ## Sound engine
 
-The JavaScript engine runs inside an AudioWorklet at **96 kHz** with a **48 kHz** output. The nonlinear ZDF and SEM filters, Dist and Saturator run locally at **192 kHz**. A half-band FIR filters the master signal before downsampling.
+The JavaScript engine runs inside an AudioWorklet with a **48 kHz** output. The default processing rates are 96 kHz for the mix and synths and 192 kHz for filters and nonlinear stages. Use the DSP settings panel to choose Original, 96 max or 48 max, or adjust six groups independently. A half-band FIR filters the master signal before downsampling.
 
 - **OSC** plays a continuous tone until a note source is connected. Try **Moog: 2 · 904A** to hear the 921B oscillator through a 904A ladder. **Wavetable** offers pitch-dependent tables with AA enabled. **Analog** introduces small differences between voices. Hi-Res ADSR interpolates filter cutoff within each control block.
 - **ZDF** puts saturation inside a four-stage ladder. Feedback returns a filtered portion of the output to the input. **SEM** uses a two-pole state-variable design with a continuous mode sweep and a separate band-pass switch.
+- **Expression** and **Shaper** provide performance CV and editable envelopes. Connect a Shaper to a parameter for looping, triggered or gated modulation. Audio modulation can replace the internal OSC or filter modulator.
 - **Delay & Reverb** range from bucket-brigade and tape echoes to spring, plate, modulated tanks and convolution. **Sag**, **Circuit** and **Jitter** add subtle interactions across the patch. Leave them at zero for a neutral master.
 
 ## Controls

@@ -4,9 +4,68 @@
 
 **1.0.1.2 — первый публичный релиз.** Все более ранние версии относятся к закрытой альфе.
 
-## [Unreleased]
+## [1.1.3] - 2027-01-02
+
+### Добавлено
+- [web] Справа от BPM появилась панель частот DSP с режимами Original, 96 max и 48 max. Отдельно задаются микс с остальными эффектами, инструменты и барабаны, предел фильтров, Dist с Saturator, MultiSat и Amp & Cabinet. Выход остаётся на 48 кГц. Apply сохраняет изменения в проекте одним шагом Undo. При отсутствии настроек действует исходный режим.
+- [проект] Обновлена карта DSP. Добавлены локальные проверки панели, сохранения и сравнения режимов по времени, спектру и совпадению звука. Для прослушивания подготовлены три 15-секундных WAV-фрагмента Funkstrecke.
 
 ### Изменено
+- [web] В SEM HW вычисления двух каналов чередуются с независимой остановкой итераций Ньютона. У MultiSat расчёт общей огибающей отделён от двух цепей обратной связи. У OSC упрощена проверка фронтов Sync.
+- [web] При разных частотах инструментов и микса преобразование выполняется на выходе источника, включая его огибающую и вход аудиомодуляции. Банк Voyager, срез Dist, свободный Echo, свёртка, превью EQ и шкала Redux учитывают частоту. Переключение сохраняет позицию транспорта, но может прервать голоса и хвосты затронутых блоков.
+
+### Added
+- [web] A DSP settings panel beside BPM offers Original, 96 max and 48 max, with separate rates for six groups. The output stays at 48 kHz. Custom settings are saved with the patch and support undo. Existing files retain their original rates.
+- [project] Updated the DSP map and added local UI checks, a spectral and timing comparison, and three Funkstrecke listening samples.
+
+### Changed
+- [web] Interleaved the SEM HW stereo solves with independent stopping criteria, split the MultiSat detector from its feedback paths and simplified OSC sync edge checks.
+- [web] Rate conversion covers instrument outputs, post-filter envelopes and audio modulation. Switching rates keeps transport position but can reset affected voices and effect tails.
+
+
+### Добавлено
+- [web] Английские подсказки для 390 параметров в 59 типах блоков, кнопок моделей, вкладок, редакторов, входов и выходов. Описания появляются через 480 мс и работают на закреплённых ручках Master. Для OSC и фильтров учитывается подключение аудио и CV.
+- [проект] В проверку UI добавлены охват параметров, показ и скрытие подсказок, кнопки OSC и внешний модулятор. Локальный бенчмарк принимает несколько имён через точку с запятой в PRESET.
+
+### Изменено
+- [web] Оптимизированы Sync, SEM, Dist, MultiSat, Amp & Cabinet и выходной FIR. Движок повторно использует буферы и данные индикаторов. При совпадении сигналов и необходимых состояний часть стереорасчётов выполняется один раз. Разрядность, частоты обработки и размер аудиоблока сохранены.
+- [web] Полотно повторно использует кривые Shaper и сведения о подключениях OSC, фильтров и Mixer. В коде описаны расчёты новых моделей, маршрутизация модуляции и условия сохранения состояния.
+- [проект] Обновлена локальная карта проекта и порядок проверки совместимости перед переносом DSP.
+
+### Исправлено
+- [web] Подписи Release у FM и Wavetable теперь показывают фактическую постоянную времени огибающей. Звук и сохранённые значения не изменились.
+
+### Added
+- [web] Delayed English tooltips cover 390 parameters across 59 block types, model buttons, tabs, editors, ports and pinned Master controls. OSC and filter hints explain audio and CV routing.
+- [project] Local UI checks cover tooltip content, timing and external modulation. The benchmark accepts a semicolon-separated PRESET list.
+
+### Changed
+- [web] Reduced repeated work in Sync, SEM, Dist, MultiSat, Amp & Cabinet and the output FIR. Reused meter data, Shaper paths and wiring information. Added DSP and routing comments.
+- [project] Updated the local project map and compatibility checks.
+
+### Fixed
+- [web] FM and Wavetable Release readouts now match their envelope time constants. Audio and saved values are unchanged.
+
+## [1.1.3test] - 2027-01-02
+
+### Добавлено
+- [web] На второй странице OSC появились PWM, непрерывная настройка высоты, Sync, Ring, линейная FM, пила Voyager и экспериментальная модель HW. Кнопка Free включает случайную начальную фазу и независимый дрейф голосов.
+- [web] Все четыре фильтра принимают ноты для отслеживания высоты и поддерживают FM среза и VCA после фильтра. В Moog и SEM добавлены экспериментальные схемы HW. Аудиокабель на fm фильтра или amt осциллятора заменяет внутренний модулятор.
+- [web] Expression управляет акцентами и velocity и выдаёт CV. Shaper позволяет рисовать огибающие с режимами Loop, Trig и Gate. В Audio FX добавлены MultiSat, OTT, Redux, Erosion, Amp & Cabinet и Resonator.
+- [web] Добавлен генеративный джем «Electro: Funkstrecke» на 118 BPM с пятью партиями, 12 ручками Master и всеми восемью новыми блоками. В tests сохранён локальный JSON для открытия отдельно от меню.
+- [проект] Обновлена карта параметров и проводов. Добавлены локальные проверки спектра, маршрутизации, редактора Shaper, сохранения и нагрузки на четырёх крупных аранжировках.
+
+### Added
+- [web] The second OSC page adds PWM, continuous pitch, Sync, Ring, linear FM, Voyager saw and an experimental HW oscillator. Free randomizes starting phase and gives each voice independent drift.
+- [web] All four filters support key tracking, cutoff FM and a post-filter VCA. Moog and SEM gain experimental HW circuits. Audio patched to filter fm or OSC amt replaces the internal modulator.
+- [web] Expression shapes velocity and outputs CV. Shaper edits curves in Loop, Trig and Gate modes. New effects include MultiSat, OTT, Redux, Erosion, Amp & Cabinet and Resonator.
+- [web] Electro: Funkstrecke is a generative 118 BPM jam with five parts, twelve Master controls and all eight new blocks.
+
+### Changed
+- [web] Parameter storage now holds 32 values per block. Existing patches retain their original sound. New OSC blocks start with Free enabled.
+
+### Изменено
+- [web] Движок хранит до 32 параметров на блок. Старые проекты и пресеты сохраняют прежние настройки звука. Free включается при создании OSC вручную.
 - [проект] Настроена автоматическая публикация только `patchbay.html` через GitHub Pages при обновлении файла в `main`.
 
 ## [1.1.2] - 2026-12-31

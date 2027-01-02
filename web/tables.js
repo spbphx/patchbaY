@@ -1,6 +1,20 @@
 // build.py embeds shared wavetables and saturation curves in both scripts.
 const FILTER_TYPES=['Filter','Polivoks','ZDF','SEM'],MOD_TYPES=['Chorus','Phaser','Flanger'];
 const family=k=>FILTER_TYPES.includes(k)?FILTER_TYPES:MOD_TYPES.includes(k)?MOD_TYPES:null;
+const KEY_INDEX={Filter:6,SEM:7,ZDF:7,Polivoks:5};
+// Internal kHz at a 48 kHz output: mix, instruments, filter ceiling,
+// Dist/Saturator, MultiSat, Amp. Missing settings always use original rates.
+const STOCK_RATES=[96,96,192,192,192,192];
+const validRates=a=>Array.isArray(a)&&a.length===6&&(a[0]===48||a[0]===96)&&
+ a.every((v,i)=>i===1?v===48||v===96:v===a[0]||v===2*a[0]);
+const audioSlot=(kind,i)=>i===(kind=='Osc'?19:KEY_INDEX[kind]+1);
+const DEFAULT_SHAPE=[[0,0,-.25],[.16,1,-.35],[.56,.42,0],[1,0,0]];
+const SHAPE_DIV=[256,128,64,32,16,8,4,2,1];
+function shapeAt(pts,u){
+ let i=0;while(i<pts.length-2&&u>=pts[i+1][0])i++;
+ const a=pts[i],b=pts[i+1],t=Math.max(0,Math.min(1,(u-a[0])/(b[0]-a[0]))),k=a[2]*6;
+ return a[1]+(b[1]-a[1])*(Math.abs(k)<.001?t:Math.expm1(k*t)/Math.expm1(k))
+}
 // MIDI Pad bits run from the bottom row (C3) to the top (A3).
 const PAD_NOTES=[48,50,52,53,55,57];
 // Even indices retain the four original LFO shapes.
@@ -56,3 +70,38 @@ const BR_IV=[1,2,4,8,16,32,64],BR_GATE=[1,2,3,4,6,8,12,16,24,32,48,64],
  BR_GRID=[.25,1/3,.5,2/3,1,4/3,2,8/3,3,4,16/3,8,16],BR_GRID_NAMES=['1/64','1/48','1/32','1/24','1/16','1/12','1/8','1/6','3/16','1/4','1/3','1/2','1/1'],
  BR_TRIP=[1,3,5,7,10],BR_REGRID=[Infinity,4,2,1,0];
 const MS_EVERY=[2,4,8,16,32,64,128],MS_IV=[2,4,8,16,32,64],MS_GRID=[.5,2/3,1,4/3,2,8/3,3,4],MS_GRID_NAMES=['1/32','1/24','1/16','1/12','1/8','1/6','3/16','1/4'];
+
+function transform(b,inv,table=sine){
+ const size=table.length,half=size/2;
+ for(let i=1,j=0;i<size;i++){
+  let bit=half;while(j&bit){j^=bit;bit>>=1}j^=bit;
+  if(j>i){const a=2*i,c=2*j,r=b[a],v=b[a+1];b[a]=b[c];b[a+1]=b[c+1];b[c]=r;b[c+1]=v}
+ }
+ for(let w=2;w<=size;w*=2)for(let k=0;k<w;k+=2){
+  const t=k*half/w,co=table[t+size/4],si=inv?table[t]:-table[t];
+  for(let j=k;j<2*size;j+=2*w){
+   const h=j+w,re=b[h]*co-b[h+1]*si,im=b[h]*si+b[h+1]*co;
+   b[h]=b[j]-re;b[h+1]=b[j+1]-im;b[j]+=re;b[j+1]+=im
+  }
+ }
+}
+// Pekonen et al. (2011), eqs. 3–4. Truncate each PD spectrum before
+// playback. Shorter high-register tables keep the whole bank cacheable.
+function voyagerBank(sr){
+ const bank=[];let b,table;
+ for(let i=0;i<=48;i++){
+  const f=8*2**(i/4),P=Math.max(.51,.9924-.00002151*f),h=Math.max(1,Math.min(2046,Math.floor(sr*.215/f))),
+   N=Math.max(256,2**Math.ceil(Math.log2(h*8))),t=new Float32Array(N);
+  // Adjacent pitches share an FFT size. Only the imaginary input needs
+  // clearing, and the trigonometric table is identical across the group.
+  if(table?.length!=N){
+   table=new Float64Array(N);b=new Float64Array(2*N);
+   for(let j=0;j<N;j++)table[j]=Math.sin(2*Math.PI*j/N)
+  }else b.fill(0);
+  for(let j=0;j<N;j++){const u=j/N;b[2*j]=(u<P?-Math.cos(Math.PI*u/P):Math.cos(Math.PI*(u-P)/(1-P)))/N}
+  transform(b,false,table);b.fill(0,2*h+2,2*(N-h));b[0]=0;transform(b,true,table);
+  for(let j=0;j<N;j++)t[j]=b[2*j];
+  bank.push(t)
+ }
+ return bank
+}
